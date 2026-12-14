@@ -126,6 +126,35 @@ struct FxSettings
 };
 
 //==============================================================================
+/** Amplitude envelope applied to one mic channel of every hit.
+    Attack ramps in, decay falls to the sustain level, release starts at the MIDI note-off. */
+struct EnvSettings
+{
+    bool  on = false;
+    float attackMs = 0.0f, decayMs = 500.0f, sustain = 1.0f /* 0..1 */, releaseMs = 3000.0f;
+
+    float levelBeforeRelease (double t) const
+    {
+        const double a = attackMs * 0.001, d = juce::jmax (0.001, decayMs * 0.001);
+        if (t < a)
+            return (float) (t / a);
+        return (float) (sustain + (1.0 - sustain) * std::exp (-5.0 * (t - a) / d));
+    }
+
+    /** Gain at time t (seconds since the hit). releaseAt < 0 means no note-off yet. */
+    float at (double t, double releaseAt) const
+    {
+        if (releaseAt < 0.0 || t < releaseAt)
+            return levelBeforeRelease (t);
+
+        const double r = juce::jmax (0.001, releaseMs * 0.001), x = t - releaseAt;
+        if (x >= r)
+            return 0.0f;
+        return levelBeforeRelease (releaseAt) * (float) (std::exp (-4.0 * x / r) * (1.0 - x / r));
+    }
+};
+
+//==============================================================================
 /** Stereo 4-band EQ (each band: high pass, low shelf, bell, high shelf or low pass) followed by a feed-forward compressor. */
 class ChannelFx
 {

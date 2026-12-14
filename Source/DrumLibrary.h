@@ -35,6 +35,21 @@ inline const char* channelName (int c)
     return names[c];
 }
 
+//==============================================================================
+// Group buses: the close mics of a drum are summed into its bus before the main mix.
+enum GroupBus { KickBus, SnareBus, NumGroupBuses };
+
+inline const char* groupBusId (int b)   { static const char* ids[]   = { "kickbus", "snarebus" };   return ids[b]; }
+inline const char* groupBusName (int b) { static const char* names[] = { "Kick Bus", "Snare Bus" }; return names[b]; }
+
+/** The group bus a channel feeds when its output is set to its bus, or -1. */
+inline int groupBusForChannel (int c)
+{
+    if (c >= KickIn && c <= KickPort)      return KickBus;
+    if (c >= SnareTop && c <= SnareSide)   return SnareBus;
+    return -1;
+}
+
 /** Maps the mic token of a sample file name (e.g. "SN_TOP") to a mixer channel, or -1. */
 int channelForMic (const juce::String& micToken);
 

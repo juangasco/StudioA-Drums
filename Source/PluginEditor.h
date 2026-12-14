@@ -49,7 +49,9 @@ private:
 class ChannelStrip : public juce::Component
 {
 public:
-    ChannelStrip (APVTS&, int channel, juce::Colour);
+    /** fxTarget: index passed to onFx (a channel, or GCODrumsProcessor::busFxIndex). */
+    ChannelStrip (APVTS&, const juce::String& paramId, const juce::String& title, int fxTarget,
+                  const juce::StringArray& outputs, juce::Colour);
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -66,9 +68,10 @@ private:
     juce::ComboBox output;
     juce::Slider pan, fader;
     juce::TextButton mute { "M" }, solo { "S" }, phase { juce::String::fromUTF8 ("\xc3\x98") };
-    juce::TextButton fxButton { "EQ / COMP" };
+    juce::TextButton fxButton { "FX" };
     std::atomic<float>* eqOnParam = nullptr;
     std::atomic<float>* compOnParam = nullptr;
+    std::atomic<float>* envOnParam = nullptr;
 
     std::unique_ptr<APVTS::ComboBoxAttachment> outputAtt;
     std::unique_ptr<APVTS::SliderAttachment> panAtt, faderAtt;
@@ -112,6 +115,19 @@ private:
     juce::dsp::FFT fft { fftOrder };
     juce::dsp::WindowingFunction<float> window { (size_t) fftSize, juce::dsp::WindowingFunction<float>::hann };
     std::vector<float> history, incoming, fftData, spectrumDb;
+};
+
+/** Draws the shape of a channel's ADSR. */
+class EnvView : public juce::Component
+{
+public:
+    explicit EnvView (GCODrumsProcessor& p) : proc (p) {}
+    void setChannel (int c) { channel = c; repaint(); }
+    void paint (juce::Graphics&) override;
+
+private:
+    GCODrumsProcessor& proc;
+    int channel = 0;
 };
 
 /** Knob with a caption above and the value below. */
@@ -159,7 +175,15 @@ private:
     };
     std::array<BandUi, sad::numEqBands> bands;
     std::array<FxKnob, 5> compKnobs;   // threshold, ratio, attack, release, makeup
-    float grDb = 0.0f;
+
+    juce::TextButton envOn { "ENV" };
+    std::unique_ptr<APVTS::ButtonAttachment> envOnAtt;
+    EnvView envView;
+    std::array<FxKnob, 4> envKnobs;    // attack, decay, sustain, release
+    bool hasEnv = false;
+    juce::Rectangle<int> envArea;
+    float grBar = 0.0f, grHold = 0.0f;   // bar with slow fall; number = last peak, held
+    int grHoldFrames = 0;
     juce::Rectangle<int> eqArea, compArea, grArea;
 };
 
@@ -177,7 +201,7 @@ public:
 private:
     juce::Label name;
     juce::Slider fader;
-    juce::TextButton fxButton { "EQ / COMP" };
+    juce::TextButton fxButton { "FX" };
     std::atomic<float>* eqOnParam = nullptr;
     std::atomic<float>* compOnParam = nullptr;
     std::unique_ptr<APVTS::SliderAttachment> faderAtt;
@@ -190,7 +214,7 @@ class GCODrumsPanel : public juce::Component,
                       private juce::Timer
 {
 public:
-    static constexpr int designWidth = 1440, designHeight = 900;
+    static constexpr int designWidth = 1560, designHeight = 900;
 
     explicit GCODrumsPanel (GCODrumsProcessor&);
     ~GCODrumsPanel() override;
@@ -215,11 +239,11 @@ private:
 
     juce::OwnedArray<sadui::Pad> pads;
     std::array<int, sad::NumArticulations> lastHits {};
-    juce::OwnedArray<sadui::ChannelStrip> strips;
+    juce::OwnedArray<sadui::ChannelStrip> strips, busStrips;
     sadui::MasterStrip master;
     sadui::FxPanel fxPanel;
 
-    juce::Rectangle<int> closeArea, sharedArea, masterArea;
+    juce::Rectangle<int> closeArea, busArea, sharedArea, masterArea;
     int padsTop = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (GCODrumsPanel)

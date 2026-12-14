@@ -13,6 +13,7 @@ namespace colours
     const juce::Colour close      { 0xffe0a040 };   // close mics
     const juce::Colour shared     { 0xff4fa3d1 };   // OH / rooms
     const juce::Colour master     { 0xffd0d4da };
+    const juce::Colour bus        { 0xffd06a4a };   // kick / snare buses
 }
 
 //==============================================================================
@@ -136,18 +137,18 @@ void Pad::tick()
 }
 
 //==============================================================================
-ChannelStrip::ChannelStrip (APVTS& state, int ch, juce::Colour c) : channel (ch), colour (c)
+ChannelStrip::ChannelStrip (APVTS& state, const juce::String& id, const juce::String& title, int fxTarget,
+                            const juce::StringArray& outputs, juce::Colour c)
+    : channel (fxTarget), colour (c)
 {
-    const juce::String id (sad::channelId (ch));
-
-    name.setText (sad::channelName (ch), juce::dontSendNotification);
+    name.setText (title, juce::dontSendNotification);
     name.setJustificationType (juce::Justification::centred);
     name.setFont (juce::FontOptions (13.0f, juce::Font::bold));
     name.setColour (juce::Label::textColourId, colours::text);
     addAndMakeVisible (name);
 
-    output.addItemList (GCODrumsProcessor::outputChoices(), 1);
-    output.setTooltip ("Output: Main mix or this channel's own direct output");
+    output.addItemList (outputs, 1);
+    output.setTooltip ("Output: the main mix (or the drum's bus), or a direct output");
     addAndMakeVisible (output);
     outputAtt = std::make_unique<APVTS::ComboBoxAttachment> (state, id + "_out", output);
 
@@ -189,7 +190,8 @@ ChannelStrip::ChannelStrip (APVTS& state, int ch, juce::Colour c) : channel (ch)
 
     eqOnParam   = state.getRawParameterValue (id + "_eq_on");
     compOnParam = state.getRawParameterValue (id + "_comp_on");
-    fxButton.setTooltip ("Open this channel's EQ and compressor");
+    envOnParam  = state.getRawParameterValue (id + "_env_on");   // null for buses
+    fxButton.setTooltip ("Open this channel's EQ, compressor and envelope");
     fxButton.setColour (juce::TextButton::buttonOnColourId, colour.withAlpha (0.85f));
     fxButton.onClick = [this] { if (onFx) onFx (channel); };
     addAndMakeVisible (fxButton);
@@ -197,7 +199,8 @@ ChannelStrip::ChannelStrip (APVTS& state, int ch, juce::Colour c) : channel (ch)
 
 void ChannelStrip::refreshFx (bool panelOpenHere)
 {
-    const bool active = eqOnParam->load() > 0.5f || compOnParam->load() > 0.5f;
+    const bool active = eqOnParam->load() > 0.5f || compOnParam->load() > 0.5f
+                     || (envOnParam != nullptr && envOnParam->load() > 0.5f);
     fxButton.setToggleState (panelOpenHere, juce::dontSendNotification);
     const auto text = active ? colour.brighter (0.4f) : colours::dim;
     if (fxButton.findColour (juce::TextButton::textColourOffId) != text)
@@ -495,7 +498,40 @@ void EqCurve::paint (juce::Graphics& g)
 }
 
 //==============================================================================
-FxPanel::FxPanel (GCODrumsProcessor& p) : proc (p), curve (p)
+void EnvView::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat();
+    g.setColour (juce::Colours::black.withAlpha (0.55f));
+    g.fillRoundedRectangle (r, 4.0f);
+    r = r.reduced (4.0f, 5.0f);
+
+    const auto e = proc.getEnvSettings (channel);
+    // Show: attack + decay, a short sustain, then the release (note-off at the dashed line).
+    const double a = e.attackMs * 0.001, d = e.decayMs * 0.001, rel = e.releaseMs * 0.001;
+    const double noteOff = a + juce::jmin (d, 2.0) + 0.15;
+    const double total = noteOff + rel;
+
+    juce::Path p;
+    const int steps = juce::jmax (2, (int) r.getWidth());
+    for (int i = 0; i <= steps; ++i)
+    {
+        const double t = total * i / steps;
+        const float x = r.getX() + r.getWidth() * (float) i / (float) steps;
+        const float y = r.getBottom() - r.getHeight() * e.at (t, noteOff);
+        if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+    }
+
+    const float offX = r.getX() + r.getWidth() * (float) (noteOff / total);
+    g.setColour (colours::dim.withAlpha (0.5f));
+    for (float y = r.getY(); y < r.getBottom(); y += 6.0f)
+        g.drawVerticalLine (juce::roundToInt (offX), y, y + 3.0f);
+
+    g.setColour (e.on ? colours::close : colours::dim.withAlpha (0.6f));
+    g.strokePath (p, juce::PathStrokeType (1.8f));
+}
+
+//==============================================================================
+FxPanel::FxPanel (GCODrumsProcessor& p) : proc (p), curve (p), envView (p)
 {
     title.setFont (juce::FontOptions (16.0f, juce::Font::bold));
     title.setColour (juce::Label::textColourId, colours::text);
@@ -556,6 +592,19 @@ FxPanel::FxPanel (GCODrumsProcessor& p) : proc (p), curve (p)
     }
     for (size_t i = 0; i < compKnobs.size(); ++i) setupKnob (compKnobs[i], compNames[i]);
 
+    envOn.setClickingTogglesState (true);
+    envOn.setColour (juce::TextButton::buttonOnColourId, colours::close.withAlpha (0.85f));
+    envOn.setTooltip ("Turn on / bypass");
+    envOn.onClick = [this] { envView.repaint(); };
+    addAndMakeVisible (envOn);
+    addAndMakeVisible (envView);
+    const char* envNames[] = { "ATTACK", "DECAY", "SUSTAIN", "RELEASE" };
+    for (size_t i = 0; i < envKnobs.size(); ++i)
+    {
+        setupKnob (envKnobs[i], envNames[i]);
+        envKnobs[i].slider.onValueChange = [this] { envView.repaint(); };
+    }
+
     eqOn.onClick = [this] { curve.repaint(); };
     setChannel (0);
 }
@@ -567,9 +616,37 @@ void FxPanel::setChannel (int c)
     channel = c;
 
     const bool isMaster = (c == GCODrumsProcessor::masterFxIndex);
-    const juce::String id = isMaster ? juce::String ("master") : juce::String (sad::channelId (c));
-    title.setText ((isMaster ? juce::String ("Master") : juce::String (sad::channelName (c))) + "  -  EQ / COMPRESSOR",
-                   juce::dontSendNotification);
+    const bool isBus = (c > GCODrumsProcessor::masterFxIndex);
+    const int bus = c - GCODrumsProcessor::masterFxIndex - 1;
+    const juce::String id   = isMaster ? juce::String ("master") : isBus ? juce::String (sad::groupBusId (bus))   : juce::String (sad::channelId (c));
+    const juce::String name = isMaster ? juce::String ("Master") : isBus ? juce::String (sad::groupBusName (bus)) : juce::String (sad::channelName (c));
+    hasEnv = ! isMaster && ! isBus;   // the envelope shapes samples, so only mic channels have it
+    title.setText (name + (hasEnv ? "  -  EQ / COMPRESSOR / ENVELOPE" : "  -  EQ / COMPRESSOR"), juce::dontSendNotification);
+
+    envOnAtt.reset();
+    for (auto& k : envKnobs)
+        k.attachment.reset();
+    if (hasEnv)
+    {
+        envOnAtt = std::make_unique<APVTS::ButtonAttachment> (proc.apvts, id + "_env_on", envOn);
+        const char* envIds[] = { "_env_a", "_env_d", "_env_s", "_env_r" };
+        for (size_t i = 0; i < envKnobs.size(); ++i)
+        {
+            envKnobs[i].attachment = std::make_unique<APVTS::SliderAttachment> (proc.apvts, id + envIds[i], envKnobs[i].slider);
+            if (auto* param = dynamic_cast<juce::RangedAudioParameter*> (proc.apvts.getParameter (id + envIds[i])))
+                envKnobs[i].slider.setDoubleClickReturnValue (true, param->convertFrom0to1 (param->getDefaultValue()));
+        }
+        envView.setChannel (c);
+    }
+    envOn.setVisible (hasEnv);
+    envView.setVisible (hasEnv);
+    for (auto& k : envKnobs)
+    {
+        k.slider.setVisible (hasEnv);
+        k.caption.setVisible (hasEnv);
+    }
+    resized();
+    repaint();
 
     auto& state = proc.apvts;
     eqOnAtt.reset();
@@ -615,7 +692,8 @@ void FxPanel::setChannel (int c)
     curve.setTarget (c, id);
     if (isVisible())
         proc.setAnalyzerTarget (c);
-    grDb = 0.0f;
+    grBar = grHold = 0.0f;
+    grHoldFrames = 0;
     proc.takeGainReduction (c);
     startTimerHz (30);
 }
@@ -649,8 +727,17 @@ void FxPanel::timerCallback()
         }
     }
 
+    // Bar: jumps up, falls slowly (~8 dB/s). Number: the last peak, held for a second.
     const float gr = proc.takeGainReduction (channel);
-    grDb = gr > grDb ? gr : juce::jmax (0.0f, grDb - 0.8f);
+    grBar = gr > grBar ? gr : juce::jmax (0.0f, grBar - 0.27f);
+    if (gr >= grHold || --grHoldFrames <= 0)
+    {
+        if (gr > 0.05f || grHoldFrames <= -30)
+        {
+            grHold = gr;
+            grHoldFrames = 30;
+        }
+    }
     repaint (grArea.expanded (20, 20));   // includes the value above and the label below
 }
 
@@ -664,19 +751,27 @@ void FxPanel::paint (juce::Graphics& g)
 
     g.setColour (colours::panelEdge);
     g.fillRect (compArea.getX() - 14, compArea.getY(), 1, compArea.getHeight());
+    if (hasEnv)
+        g.fillRect (envArea.getX() - 14, envArea.getY(), 1, envArea.getHeight());
 
     // Gain reduction meter (0..24 dB, top down)
     auto m = grArea.toFloat();
     g.setColour (juce::Colours::black.withAlpha (0.6f));
     g.fillRoundedRectangle (m, 2.0f);
-    const float h = m.getHeight() * juce::jlimit (0.0f, 1.0f, grDb / 24.0f);
+    const float h = m.getHeight() * juce::jlimit (0.0f, 1.0f, grBar / 24.0f);
     g.setColour (juce::Colour (0xffe0453a).withAlpha (0.9f));
     g.fillRect (m.withHeight (h).reduced (1.0f, 0.0f));
     g.setColour (colours::dim);
     g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
     g.drawText ("GR", m.withY (m.getBottom() + 2.0f).withHeight (12.0f).expanded (8.0f, 0.0f), juce::Justification::centred);
-    g.setColour (grDb > 0.05f ? juce::Colour (0xffe0453a).brighter (0.3f) : colours::dim);
-    g.drawText ((grDb > 0.05f ? "-" : "") + juce::String (grDb, 1), m.withY (m.getY() - 14.0f).withHeight (12.0f).expanded (16.0f, 0.0f), juce::Justification::centred);
+    // Peak-hold tick on the bar
+    if (grHold > 0.05f)
+    {
+        g.setColour (juce::Colours::white.withAlpha (0.8f));
+        g.fillRect (m.getX() + 1.0f, m.getY() + m.getHeight() * juce::jlimit (0.0f, 1.0f, grHold / 24.0f) - 1.0f, m.getWidth() - 2.0f, 2.0f);
+    }
+    g.setColour (grHold > 0.05f ? juce::Colour (0xffe0453a).brighter (0.3f) : colours::dim);
+    g.drawText ((grHold > 0.05f ? "-" : "") + juce::String (grHold, 1), m.withY (m.getY() - 14.0f).withHeight (12.0f).expanded (16.0f, 0.0f), juce::Justification::centred);
 }
 
 void FxPanel::resized()
@@ -687,9 +782,13 @@ void FxPanel::resized()
     title.setBounds (top);
     r.removeFromTop (6);
 
-    eqArea = r.removeFromLeft (juce::roundToInt (r.getWidth() * 0.64f));
+    const int total = r.getWidth();
+    eqArea = r.removeFromLeft (juce::roundToInt (total * (hasEnv ? 0.55f : 0.64f)));
     r.removeFromLeft (28);
-    compArea = r;
+    compArea = hasEnv ? r.removeFromLeft (juce::roundToInt (total * 0.24f)) : r;
+    if (hasEnv)
+        r.removeFromLeft (28);
+    envArea = hasEnv ? r : juce::Rectangle<int>();
 
     const int knobW = 84, rowH = (eqArea.getHeight() - 28) / 2;
     auto placeKnob = [&] (FxKnob& k, juce::Rectangle<int> cell)
@@ -733,6 +832,20 @@ void FxPanel::resized()
     placeKnob (compKnobs[4], row (ccol (2), 0));   // makeup
     placeKnob (compKnobs[2], row (ccol (0), 1));   // attack
     placeKnob (compKnobs[3], row (ccol (1), 1));   // release
+
+    // Envelope: toggle, shape, then A D / S R
+    if (hasEnv)
+    {
+        auto env = envArea;
+        auto envHeader = env.removeFromTop (28);
+        envOn.setBounds (envHeader.removeFromLeft (70).reduced (0, 3));
+        envView.setBounds (env.removeFromTop (juce::jmin (60, env.getHeight() / 4)).reduced (0, 2));
+        env.removeFromTop (4);
+        const int ew = env.getWidth() / 4, eh = env.getHeight();
+        for (int i = 0; i < 4; ++i)
+            placeKnob (envKnobs[(size_t) i], juce::Rectangle<int> (env.getX() + i * ew, env.getY(), ew, eh).reduced (2, 0)
+                                                 .withSizeKeepingCentre (juce::jmin (ew - 4, 84), juce::jmin (eh, 100)));
+    }
 }
 
 //==============================================================================
@@ -848,11 +961,19 @@ GCODrumsPanel::GCODrumsPanel (GCODrumsProcessor& p)
     }
 
     for (int c = 0; c < sad::NumChannels; ++c)
-        addAndMakeVisible (strips.add (new ChannelStrip (proc.apvts, c, c < sad::numCloseChannels ? colours::close : colours::shared)));
+        addAndMakeVisible (strips.add (new ChannelStrip (proc.apvts, sad::channelId (c), sad::channelName (c), c,
+                                                         GCODrumsProcessor::outputChoicesFor (c),
+                                                         c < sad::numCloseChannels ? colours::close : colours::shared)));
+    for (int b = 0; b < sad::NumGroupBuses; ++b)
+        addAndMakeVisible (busStrips.add (new ChannelStrip (proc.apvts, sad::groupBusId (b), sad::groupBusName (b),
+                                                            GCODrumsProcessor::busFxIndex (b),
+                                                            GCODrumsProcessor::outputChoices(), colours::bus)));
 
     addAndMakeVisible (master);
 
     for (auto* s : strips)
+        s->onFx = [this] (int c) { toggleFx (c); };
+    for (auto* s : busStrips)
         s->onFx = [this] (int c) { toggleFx (c); };
     master.onFx = [this] { toggleFx (GCODrumsProcessor::masterFxIndex); };
     fxPanel.onClose = [this] { fxPanel.setVisible (false); };
@@ -905,7 +1026,8 @@ void GCODrumsPanel::paint (juce::Graphics& g)
     };
 
     label (closeArea,  "CLOSE MICS", colours::close);
-    label (sharedArea, "SHARED  -  OVERHEADS & ROOMS", colours::shared);
+    label (busArea,    "BUSES", colours::bus);
+    label (sharedArea, "SHARED  -  OH & ROOMS", colours::shared);
     label (masterArea, "OUT", colours::master);
 }
 
@@ -936,9 +1058,11 @@ void GCODrumsPanel::resized()
 
     r.removeFromTop (12);
     const int gap = 16;
-    const int stripW = (r.getWidth() - 2 * gap) / (sad::NumChannels + 1);
+    const int stripW = (r.getWidth() - 3 * gap) / ((int) sad::NumChannels + (int) sad::NumGroupBuses + 1);
 
     closeArea  = r.removeFromLeft (stripW * sad::numCloseChannels);
+    r.removeFromLeft (gap);
+    busArea    = r.removeFromLeft (stripW * sad::NumGroupBuses);
     r.removeFromLeft (gap);
     sharedArea = r.removeFromLeft (stripW * (sad::NumChannels - sad::numCloseChannels));
     r.removeFromLeft (gap);
@@ -952,6 +1076,11 @@ void GCODrumsPanel::resized()
     };
     place (closeArea, 0, sad::numCloseChannels);
     place (sharedArea, sad::numCloseChannels, sad::NumChannels - sad::numCloseChannels);
+    {
+        auto a = busArea.withTrimmedTop (20);
+        for (auto* s : busStrips)
+            s->setBounds (a.removeFromLeft (stripW));
+    }
     master.setBounds (masterArea.withTrimmedTop (20));
 
     // The FX panel opens over the kit photo.
@@ -964,6 +1093,11 @@ void GCODrumsPanel::timerCallback()
     {
         strips[c]->meter.push (proc.takeChannelMeter (c));
         strips[c]->refreshFx (fxPanel.isVisible() && fxPanel.getChannel() == c);
+    }
+    for (int b = 0; b < sad::NumGroupBuses; ++b)
+    {
+        busStrips[b]->meter.push (proc.takeBusMeter (b));
+        busStrips[b]->refreshFx (fxPanel.isVisible() && fxPanel.getChannel() == GCODrumsProcessor::busFxIndex (b));
     }
     master.meter.push (proc.takeMasterMeter());
     master.refreshFx (fxPanel.isVisible() && fxPanel.getChannel() == GCODrumsProcessor::masterFxIndex);
