@@ -224,8 +224,8 @@ void MasterStrip::resized()
 }
 
 //==============================================================================
-GCODrumsEditor::GCODrumsEditor (GCODrumsProcessor& p)
-    : AudioProcessorEditor (p), proc (p), master (p.apvts)
+GCODrumsPanel::GCODrumsPanel (GCODrumsProcessor& p)
+    : proc (p), master (p.apvts)
 {
     lnf.setColourScheme ({ colours::background, colours::panel, colours::panel,
                            colours::dim, colours::text, colours::close,
@@ -273,17 +273,17 @@ GCODrumsEditor::GCODrumsEditor (GCODrumsProcessor& p)
 
     addAndMakeVisible (master);
 
-    setSize (1440, 900);
+    setSize (designWidth, designHeight);
     startTimerHz (30);
 }
 
-GCODrumsEditor::~GCODrumsEditor()
+GCODrumsPanel::~GCODrumsPanel()
 {
     stopTimer();
     setLookAndFeel (nullptr);
 }
 
-void GCODrumsEditor::paint (juce::Graphics& g)
+void GCODrumsPanel::paint (juce::Graphics& g)
 {
     g.fillAll (colours::background);
 
@@ -324,7 +324,7 @@ void GCODrumsEditor::paint (juce::Graphics& g)
     label (masterArea, "OUT", colours::master);
 }
 
-void GCODrumsEditor::resized()
+void GCODrumsPanel::resized()
 {
     auto r = getLocalBounds().reduced (14);
 
@@ -370,7 +370,7 @@ void GCODrumsEditor::resized()
     master.setBounds (masterArea.withTrimmedTop (20));
 }
 
-void GCODrumsEditor::timerCallback()
+void GCODrumsPanel::timerCallback()
 {
     for (int c = 0; c < sad::NumChannels; ++c)
         strips[c]->meter.push (proc.takeChannelMeter (c));
@@ -395,7 +395,7 @@ void GCODrumsEditor::timerCallback()
     }
 }
 
-void GCODrumsEditor::chooseFolder()
+void GCODrumsPanel::chooseFolder()
 {
     chooser = std::make_unique<juce::FileChooser> ("Choose the GCO Drums samples folder", proc.getSamplesFolder());
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
@@ -405,4 +405,29 @@ void GCODrumsEditor::chooseFolder()
                               if (f.isDirectory())
                                   proc.setSamplesFolder (f);
                           });
+}
+
+//==============================================================================
+GCODrumsEditor::GCODrumsEditor (GCODrumsProcessor& p)
+    : AudioProcessorEditor (p), proc (p), panel (p)
+{
+    addAndMakeVisible (panel);
+
+    constexpr double w = GCODrumsPanel::designWidth, h = GCODrumsPanel::designHeight;
+    constrainer.setMinimumSize (juce::roundToInt (w * 0.4), juce::roundToInt (h * 0.4));
+    constrainer.setMaximumSize (juce::roundToInt (w * 1.5), juce::roundToInt (h * 1.5));
+    constrainer.setFixedAspectRatio (w / h);
+    setConstrainer (&constrainer);
+    setResizable (true, true);
+
+    const double s = juce::jlimit (0.4, 1.5, (double) proc.uiScale.load());
+    setSize (juce::roundToInt (w * s), juce::roundToInt (h * s));
+}
+
+void GCODrumsEditor::resized()
+{
+    const float s = (float) getWidth() / (float) GCODrumsPanel::designWidth;
+    proc.uiScale.store (s);
+    panel.setTransform (juce::AffineTransform::scale (s));
+    panel.setTopLeftPosition (0, 0);
 }

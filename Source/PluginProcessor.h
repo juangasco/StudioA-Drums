@@ -54,6 +54,9 @@ public:
     float takeMasterMeter()         { return masterMeter.exchange (0.0f); }
     int   getHitCount (int articulation) const { return hitCounters[(size_t) articulation].load(); }
 
+    /** Window scale (1 = 1440x900). Saved with the session and as the default for new instances. */
+    std::atomic<float> uiScale { 0.7f };
+
     static juce::File defaultSamplesFolder();
     static juce::StringArray outputChoices();
 

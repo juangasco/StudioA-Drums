@@ -74,12 +74,15 @@ private:
 } // namespace sadui
 
 //==============================================================================
-class GCODrumsEditor : public juce::AudioProcessorEditor,
-                           private juce::Timer
+/** The whole UI at its design size. The editor scales it to the window size. */
+class GCODrumsPanel : public juce::Component,
+                      private juce::Timer
 {
 public:
-    explicit GCODrumsEditor (GCODrumsProcessor&);
-    ~GCODrumsEditor() override;
+    static constexpr int designWidth = 1440, designHeight = 900;
+
+    explicit GCODrumsPanel (GCODrumsProcessor&);
+    ~GCODrumsPanel() override;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -105,6 +108,22 @@ private:
 
     juce::Rectangle<int> closeArea, sharedArea, masterArea;
     int padsTop = 0;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (GCODrumsPanel)
+};
+
+//==============================================================================
+/** Resizable window: the panel is scaled keeping its proportions (like GCO BusComp). */
+class GCODrumsEditor : public juce::AudioProcessorEditor
+{
+public:
+    explicit GCODrumsEditor (GCODrumsProcessor&);
+    void resized() override;
+
+private:
+    GCODrumsProcessor& proc;
+    GCODrumsPanel panel;
+    juce::ComponentBoundsConstrainer constrainer;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (GCODrumsEditor)
 };

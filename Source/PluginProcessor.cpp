@@ -143,6 +143,8 @@ GCODrumsProcessor::GCODrumsProcessor()
     opts.osxLibrarySubFolder = "Application Support";
     globalSettings = std::make_unique<juce::PropertiesFile> (opts);
 
+    uiScale.store ((float) globalSettings->getDoubleValue ("uiScale", 0.7));
+
     const auto saved = globalSettings->getValue ("samplesPath");
     setSamplesFolder (saved.isNotEmpty() ? juce::File (saved) : defaultSamplesFolder());
 
@@ -563,6 +565,9 @@ void GCODrumsProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     auto state = apvts.copyState();
     state.setProperty ("samplesPath", samplesFolder.getFullPathName(), nullptr);
+    state.setProperty ("uiScale", (double) uiScale.load(), nullptr);
+    if (globalSettings != nullptr)
+        globalSettings->setValue ("uiScale", (double) uiScale.load());
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, dest);
 }
@@ -576,6 +581,8 @@ void GCODrumsProcessor::setStateInformation (const void* data, int size)
             return;
 
         const juce::String path = state.getProperty ("samplesPath").toString();
+        if (state.hasProperty ("uiScale"))
+            uiScale.store ((float) (double) state.getProperty ("uiScale"));
         apvts.replaceState (state);
 
         if (path.isNotEmpty() && juce::File (path).isDirectory() && juce::File (path) != samplesFolder)
