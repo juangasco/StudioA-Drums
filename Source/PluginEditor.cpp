@@ -1588,6 +1588,8 @@ void GCODrumsPanel::showPage (bool trigger)
     for (auto* s : busStrips) s->setVisible (! trigger);
     master.setVisible (! trigger);
     triggerPanel.setVisible (trigger);
+    if (trigger)
+        fxPanel.setVisible (false);   // the FX panel belongs to the mixer page
     repaint();
 }
 
