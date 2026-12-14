@@ -64,7 +64,7 @@ clap_juce_extensions_plugin(TARGET GCODrums
     CLAP_ID       "${SAD_BUNDLE_ID}"
     CLAP_FEATURES instrument drum sampler stereo)
 
-juce_add_binary_data(GCODrumsData SOURCES Resources/background.jpg)
+juce_add_binary_data(GCODrumsData SOURCES Resources/background.jpg Resources/gco_logo.png)
 
 target_sources(GCODrums PRIVATE
     Source/DrumLibrary.cpp

@@ -93,7 +93,8 @@ private:
 
     juce::TooltipWindow tooltips { this, 600 };
     juce::Label title, kit, status;
-    juce::Image background;
+    juce::Image background, logo;
+    juce::Rectangle<int> logoArea;
     juce::TextButton folderButton { "Samples folder..." };
     std::unique_ptr<juce::FileChooser> chooser;
 

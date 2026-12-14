@@ -239,6 +239,7 @@ GCODrumsEditor::GCODrumsEditor (GCODrumsProcessor& p)
     setLookAndFeel (&lnf);
 
     background = juce::ImageCache::getFromMemory (BinaryData::background_jpg, BinaryData::background_jpgSize);
+    logo = juce::ImageCache::getFromMemory (BinaryData::gco_logo_png, BinaryData::gco_logo_pngSize);
 
     title.setText ("GCO DRUMS", juce::dontSendNotification);
     title.setFont (juce::FontOptions (22.0f, juce::Font::bold));
@@ -293,7 +294,7 @@ void GCODrumsEditor::paint (juce::Graphics& g)
     if (background.isValid())
     {
         const float h = w * (float) background.getHeight() / (float) background.getWidth();
-        g.drawImage (background, juce::Rectangle<float> (0.0f, 40.0f - 0.36f * h, w, h), juce::RectanglePlacement::stretchToFit);
+        g.drawImage (background, juce::Rectangle<float> (0.0f, 40.0f - 0.40f * h, w, h), juce::RectanglePlacement::stretchToFit);
     }
 
     juce::ColourGradient shade (juce::Colours::black.withAlpha (0.55f), 0.0f, 0.0f,
@@ -303,6 +304,9 @@ void GCODrumsEditor::paint (juce::Graphics& g)
     g.fillRect (getLocalBounds().toFloat().withBottom (photoBottom));
     g.setColour (juce::Colours::black.withAlpha (0.86f));
     g.fillRect (getLocalBounds().toFloat().withTop (photoBottom));
+
+    if (logo.isValid())
+        g.drawImage (logo, logoArea.toFloat(), juce::RectanglePlacement::centred);
 
     auto label = [&] (juce::Rectangle<int> area, const juce::String& text, juce::Colour c)
     {
@@ -325,7 +329,9 @@ void GCODrumsEditor::resized()
     auto r = getLocalBounds().reduced (14);
 
     auto header = r.removeFromTop (46);
-    auto titleArea = header.removeFromLeft (320);
+    logoArea = header.removeFromLeft (46).withSizeKeepingCentre (46, 46);
+    header.removeFromLeft (10);
+    auto titleArea = header.removeFromLeft (300);
     title.setBounds (titleArea.removeFromTop (26));
     kit.setBounds (titleArea);
     folderButton.setBounds (header.removeFromRight (150).removeFromTop (30).withTrimmedTop (2));
