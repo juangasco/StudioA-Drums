@@ -37,6 +37,7 @@ public:
         selector: the kit selector this pad plays through, or -1. */
     Pad (GCODrumsProcessor&, std::vector<int> articulations, juce::String label, int note, int selector, juce::Colour);
     const std::vector<int>& getArticulations() const { return articulations; }
+    int getSelector() const { return selector; }
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void flash (float velocity01);

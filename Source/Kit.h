@@ -60,36 +60,38 @@ inline bool channelFeedsSnareBus (int c) { return c >= SnareTop && c <= SnareBot
 
 enum Articulation
 {
-    Kick, SnareBrass, SnareSupraphonic, Tom1Hit, Tom2Hit, Tom3Hit,
+    Kick, SnareBrass, SnareSupraphonic, SnareBrassOff, SnareSupraphonicOff, Tom1Hit, Tom2Hit, Tom3Hit,
     NumArticulations
 };
 
 inline const char* articulationName (int a)
 {
-    static const char* names[] = { "KICK", "SNARE BRASS", "SNARE SUPRAPHONIC LOW", "TOM 1", "TOM 2", "TOM 3" };
+    static const char* names[] = { "KICK", "SNARE BRASS", "SNARE SUPRAPHONIC", "SNARE BRASS OFF", "SNARE SUPRAPHONIC OFF",
+                                   "TOM 1", "TOM 2", "TOM 3" };
     return names[a];
 }
 
 inline const char* articulationPrefix (int a)
 {
-    static const char* prefixes[] = { "KIK", "SNRB", "SNRS", "TOM1", "TOM2", "TOM3" };
+    static const char* prefixes[] = { "KIK", "SNRB", "SNRS", "SNRBO", "SNRSO", "TOM1", "TOM2", "TOM3" };
     return prefixes[a];
 }
 
 inline int articulationNote (int a)
 {
-    static const int notes[] = { 36, 38, 38, 48, 45, 43 };
+    static const int notes[] = { 36, 38, 38, 37, 37, 48, 45, 43 };
     return notes[a];
 }
 
-/** GM: 35/36 kick, 38/40 snare (the one chosen in the snare selector),
-    50/48 tom 1, 47/45 tom 2, 43/41 tom 3 (floor). */
+/** GM: 35/36 kick, 38/40 snare (snares on), 37 snare with the snares off
+    (both play the snare chosen in the selector), 50/48 tom 1, 47/45 tom 2, 43/41 tom 3 (floor). */
 inline int articulationForNote (int note)
 {
     switch (note)
     {
         case 35: case 36: return Kick;
         case 38: case 40: return SnareBrass;
+        case 37:          return SnareBrassOff;
         case 50: case 48: return Tom1Hit;
         case 47: case 45: return Tom2Hit;
         case 43: case 41: return Tom3Hit;
@@ -98,12 +100,19 @@ inline int articulationForNote (int note)
 }
 
 // Selectors: several recorded drums for one slot of the kit (one is played at a time).
+// A selector can have several rows (articulations of the same drum); the choice applies to all rows.
 constexpr int numSelectors = 1;
 inline const char* selectorId (int)    { return "snare_select"; }
 inline const char* selectorName (int)  { return "Snare"; }
 inline int selectorNumOptions (int)    { return 2; }
-inline int selectorOption (int, int i) { return i == 0 ? SnareBrass : SnareSupraphonic; }
-inline const char* selectorOptionName (int, int i) { return i == 0 ? "Brass" : "Supraphonic Low"; }
+inline int selectorNumRows (int)       { return 2; }
+inline const char* selectorRowName (int, int row) { return row == 0 ? "SNARE" : "SNARE OFF"; }
+inline int selectorOption (int, int i, int row)
+{
+    if (row == 0) return i == 0 ? SnareBrass : SnareSupraphonic;
+    return i == 0 ? SnareBrassOff : SnareSupraphonicOff;
+}
+inline const char* selectorOptionName (int, int i) { return i == 0 ? "Brass" : "Supraphonic"; }
 
 #else
 //==============================================================================
@@ -196,18 +205,25 @@ constexpr int numSelectors = 0;
 inline const char* selectorId (int)    { return ""; }
 inline const char* selectorName (int)  { return ""; }
 inline int selectorNumOptions (int)    { return 0; }
-inline int selectorOption (int, int)   { return -1; }
+inline int selectorNumRows (int)       { return 0; }
+inline const char* selectorRowName (int, int) { return ""; }
+inline int selectorOption (int, int, int) { return -1; }
 inline const char* selectorOptionName (int, int) { return ""; }
 #endif
 
 //==============================================================================
-/** The selector an articulation belongs to, or -1. */
-inline int selectorOf (int articulation)
+/** The selector an articulation belongs to (and its row), or -1. */
+inline int selectorOf (int articulation, int& row)
 {
     for (int s = 0; s < numSelectors; ++s)
-        for (int i = 0; i < selectorNumOptions (s); ++i)
-            if (selectorOption (s, i) == articulation)
-                return s;
+        for (int r = 0; r < selectorNumRows (s); ++r)
+            for (int i = 0; i < selectorNumOptions (s); ++i)
+                if (selectorOption (s, i, r) == articulation)
+                {
+                    row = r;
+                    return s;
+                }
+    row = 0;
     return -1;
 }
 

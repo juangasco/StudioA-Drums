@@ -972,8 +972,9 @@ GCODrumsPanel::GCODrumsPanel (GCODrumsProcessor& p)
     for (int a = 0; a < sad::NumArticulations; ++a)
     {
         lastHits[(size_t) a] = proc.getHitCount (a);
-        const int s = sad::selectorOf (a);
-        if (s >= 0 && a != sad::selectorOption (s, 0))
+        int row = 0;
+        const int s = sad::selectorOf (a, row);
+        if (s >= 0 && a != sad::selectorOption (s, 0, row))
             continue;
 
         std::vector<int> arts { a };
@@ -982,8 +983,8 @@ GCODrumsPanel::GCODrumsPanel (GCODrumsProcessor& p)
         {
             arts.clear();
             for (int i = 0; i < sad::selectorNumOptions (s); ++i)
-                arts.push_back (sad::selectorOption (s, i));
-            text = juce::String (sad::selectorName (s)).toUpperCase();
+                arts.push_back (sad::selectorOption (s, i, row));
+            text = sad::selectorRowName (s, row);
         }
         const auto colour = a == 0 ? colours::close : colours::close.brighter (pads.size() < 3 ? 0.25f : 0.5f);
         addAndMakeVisible (pads.add (new Pad (proc, arts, text, sad::articulationNote (a), s, colour)));
@@ -1089,13 +1090,6 @@ void GCODrumsPanel::resized()
     kit.setBounds (titleArea);
     folderButton.setBounds (header.removeFromRight (150).removeFromTop (30).withTrimmedTop (2));
     header.removeFromRight (10);
-    for (int s = selectorBoxes.size(); --s >= 0;)
-    {
-        auto row = header.removeFromRight (250).removeFromTop (30).withTrimmedTop (3);
-        selectorBoxes[s]->setBounds (row.removeFromRight (180));
-        selectorLabels[s]->setBounds (row.withTrimmedRight (6));
-        header.removeFromRight (10);
-    }
     status.setBounds (header.removeFromTop (30));
 
     r.removeFromTop (310);   // the kit photo shows here
@@ -1107,6 +1101,21 @@ void GCODrumsPanel::resized()
     {
         pad->setBounds (padRow.removeFromLeft (pw));
         padRow.removeFromLeft (padGap);
+    }
+
+    // Kit selectors (e.g. which snare) sit right under their drum's pad.
+    if (! selectorBoxes.isEmpty())
+    {
+        auto selRow = r.removeFromTop (30);
+        for (int s = 0; s < selectorBoxes.size(); ++s)
+            for (auto* pad : pads)
+                if (pad->getSelector() == s)
+                {
+                    auto area = juce::Rectangle<int> (pad->getX(), selRow.getY() + 4, pad->getWidth(), 24).reduced (2, 0);
+                    selectorLabels[s]->setBounds (area.removeFromLeft (64));
+                    selectorBoxes[s]->setBounds (area);
+                    break;
+                }
     }
 
     r.removeFromTop (12);

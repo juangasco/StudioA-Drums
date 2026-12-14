@@ -501,8 +501,9 @@ void GCODrumsProcessor::handleMidi (const juce::MidiMessage& m)
     if (m.isNoteOn())   // any MIDI channel; velocity 0 is already a note-off
     {
         int art = articulationForNote (m.getNoteNumber());
-        if (const int s = selectorOf (art); s >= 0)   // e.g. the snare chosen in the selector
-            art = selectorOption (s, juce::jlimit (0, selectorNumOptions (s) - 1, (int) selectorParams[(size_t) s]->load()));
+        int row = 0;
+        if (const int s = selectorOf (art, row); s >= 0)   // e.g. the snare chosen in the selector
+            art = selectorOption (s, juce::jlimit (0, selectorNumOptions (s) - 1, (int) selectorParams[(size_t) s]->load()), row);
         if (art >= 0)
             trigger (art, m.getVelocity(), m.getNoteNumber());
     }
