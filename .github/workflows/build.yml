@@ -80,8 +80,10 @@ jobs:
           Copy-Item -Recurse "$art\CLAP" pkg\CLAP
           Copy-Item -Recurse "$art\Standalone" pkg\Standalone
           Push-Location pkg; 7z a "..\out\$env:ASSET_PREFIX-Windows.zip" * | Out-Null; Pop-Location
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          $find = { Get-ChildItem "${env:ProgramFiles}\Inno Setup *\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName }
+          $iscc = & $find
+          if (-not $iscc) { choco install innosetup -y --no-progress | Out-Null; $iscc = & $find }
+          Write-Host "Using $iscc"
           & $iscc /Q "/DProduct=$env:PRODUCT" "/DVersion=$env:VERSION" "/DAssetPrefix=$env:ASSET_PREFIX" `
             "/DMusicFolder=$env:MUSIC_FOLDER" "/DRepo=$env:REPO" "/DSamplesTag=$env:SAMPLES_TAG" `
             "/DBundleId=$env:BUNDLE_ID" "/DArtDir=$art" "/DOutDir=$PWD\out" installer\windows\installer.iss
