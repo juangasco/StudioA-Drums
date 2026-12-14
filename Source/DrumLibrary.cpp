@@ -7,25 +7,13 @@ namespace sad
 
 int channelForMic (const juce::String& mic)
 {
-    static const std::map<juce::String, int> table {
-        { "KICK_IN",    KickIn },
-        { "KICK_OUT",   KickOut },
-        { "KICK_PORT",  KickPort },
-        { "SN_TOP",     SnareTop },
-        { "SN_BOT",     SnareBottom },
-        { "SN_SIDE",    SnareSide },
-        { "TOM_1",      Tom1 },
-        { "TOM_2",      Tom2 },
-        { "TOM_3",      Tom3 },
-        { "TOM_4",      Tom4 },
-        { "OH",         Overheads },
-        { "ROOM_CLOSE", Room },
-        { "ROOM",       Room },
-        { "ROOM_FAR",   RoomFar },
-    };
-
-    auto it = table.find (mic.toUpperCase());
-    return it == table.end() ? -1 : it->second;
+    int count = 0;
+    const auto* tokens = micTokens (count);
+    const auto upper = mic.toUpperCase();
+    for (int i = 0; i < count; ++i)
+        if (upper == tokens[i].token)
+            return tokens[i].channel;
+    return -1;
 }
 
 int layerUpperLimit (int layer, int numLayers)
@@ -71,7 +59,10 @@ std::unique_ptr<Library> Library::load (const juce::File& root, const std::atomi
     formats.registerBasicFormats();
 
     // PREFIX _ MIC (may contain underscores) _ V<n> _ RR<m>
-    static const std::regex pattern ("^(KIK|SNR|XSTK|TOM[1-4])_(.+)_V([0-9]+)_RR([0-9]+)$", std::regex::icase);
+    std::string prefixes;
+    for (int a = 0; a < NumArticulations; ++a)
+        prefixes += (a > 0 ? "|" : "") + std::string (articulationPrefix (a));
+    const std::regex pattern ("^(" + prefixes + ")_(.+)_V([0-9]+)_RR([0-9]+)$", std::regex::icase);
 
     struct Entry { int art, ch, layer, rr; juce::File file; };
     std::vector<Entry> entries;

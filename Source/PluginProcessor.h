@@ -23,7 +23,7 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
 
-    const juce::String getName() const override { return "GCO Drums - Studio A"; }
+    const juce::String getName() const override { return sad::productName(); }
     bool acceptsMidi() const override  { return true; }
     bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
@@ -196,6 +196,7 @@ private:
     std::vector<float> analyzerBuffer;
     std::array<ChannelParams, sad::NumChannels> params;
     std::atomic<float>* masterVolume = nullptr;
+    std::array<std::atomic<float>*, 4> selectorParams {};
 
     // UI -> audio pad hits
     juce::AbstractFifo padFifo { 64 };

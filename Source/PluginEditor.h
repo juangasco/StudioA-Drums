@@ -33,7 +33,10 @@ class Pad : public juce::Component,
             public juce::SettableTooltipClient
 {
 public:
-    Pad (GCODrumsProcessor&, int articulation, juce::Colour);
+    /** articulations: the drums this pad flashes for (several for a selector slot, e.g. both snares).
+        selector: the kit selector this pad plays through, or -1. */
+    Pad (GCODrumsProcessor&, std::vector<int> articulations, juce::String label, int note, int selector, juce::Colour);
+    const std::vector<int>& getArticulations() const { return articulations; }
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void flash (float velocity01);
@@ -41,7 +44,9 @@ public:
 
 private:
     GCODrumsProcessor& proc;
-    const int articulation;
+    const std::vector<int> articulations;
+    const juce::String label;
+    const int note, selector;
     const juce::Colour colour;
     float glow = 0.0f;
 };
@@ -238,6 +243,9 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
 
     juce::OwnedArray<sadui::Pad> pads;
+    juce::OwnedArray<juce::ComboBox> selectorBoxes;
+    juce::OwnedArray<juce::Label> selectorLabels;
+    juce::OwnedArray<juce::AudioProcessorValueTreeState::ComboBoxAttachment> selectorAtts;
     std::array<int, sad::NumArticulations> lastHits {};
     juce::OwnedArray<sadui::ChannelStrip> strips, busStrips;
     sadui::MasterStrip master;

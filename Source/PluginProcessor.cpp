@@ -204,6 +204,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout GCODrumsProcessor::createLay
         layout.add (std::move (group));
     }
 
+    // Kit selectors (e.g. which snare plays on 38/40)
+    for (int s = 0; s < numSelectors; ++s)
+    {
+        juce::StringArray options;
+        for (int i = 0; i < selectorNumOptions (s); ++i)
+            options.add (selectorOptionName (s, i));
+        layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { selectorId (s), 1 }, selectorName (s), options, 0));
+    }
+
     auto masterGroup = std::make_unique<juce::AudioProcessorParameterGroup> ("master", "Master", " | ");
     masterGroup->addChild (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { "master_vol", 1 }, "Master Volume", volumeRange, 0.0f,
@@ -258,6 +267,8 @@ GCODrumsProcessor::GCODrumsProcessor()
         p.envRelease = apvts.getRawParameterValue (id + "_env_r");
     }
     masterVolume = apvts.getRawParameterValue ("master_vol");
+    for (int s = 0; s < numSelectors; ++s)
+        selectorParams[(size_t) s] = apvts.getRawParameterValue (selectorId (s));
     bindFx (masterFxParams, "master");
 
     for (int b = 0; b < NumGroupBuses; ++b)
@@ -279,8 +290,8 @@ GCODrumsProcessor::GCODrumsProcessor()
         a.fill (-1);
 
     juce::PropertiesFile::Options opts;
-    opts.applicationName     = "GCO Drums";
-    opts.folderName          = "GCO Drums";
+    opts.applicationName     = sad::settingsName();
+    opts.folderName          = sad::settingsName();
     opts.filenameSuffix      = "settings";
     opts.osxLibrarySubFolder = "Application Support";
     globalSettings = std::make_unique<juce::PropertiesFile> (opts);
@@ -304,7 +315,7 @@ GCODrumsProcessor::~GCODrumsProcessor()
 juce::File GCODrumsProcessor::defaultSamplesFolder()
 {
     return juce::File::getSpecialLocation (juce::File::userMusicDirectory)
-               .getChildFile ("GCO Drums").getChildFile ("Samples");
+               .getChildFile (sad::settingsName()).getChildFile ("Samples");
 }
 
 //==============================================================================
@@ -489,7 +500,9 @@ void GCODrumsProcessor::handleMidi (const juce::MidiMessage& m)
 {
     if (m.isNoteOn())   // any MIDI channel; velocity 0 is already a note-off
     {
-        const int art = articulationForNote (m.getNoteNumber());
+        int art = articulationForNote (m.getNoteNumber());
+        if (const int s = selectorOf (art); s >= 0)   // e.g. the snare chosen in the selector
+            art = selectorOption (s, juce::jlimit (0, selectorNumOptions (s) - 1, (int) selectorParams[(size_t) s]->load()));
         if (art >= 0)
             trigger (art, m.getVelocity(), m.getNoteNumber());
     }

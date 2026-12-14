@@ -8,6 +8,15 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "")
 
 project(GCODrums VERSION 1.0.0)
 
+# ---------------------------------------------------------------------------
+# Which kit to build. The engine and UI are the same; Source/Kit.h holds the
+# kit's channels, drums and names.
+#   StudioA  -> "GCO Drums - Studio A"
+#   Mirifico -> "GCO Drums - Mirifico"
+# ---------------------------------------------------------------------------
+set(SAD_KIT "StudioA" CACHE STRING "Kit to build: StudioA or Mirifico")
+set_property(CACHE SAD_KIT PROPERTY STRINGS StudioA Mirifico)
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -15,9 +24,20 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Identity (same manufacturer as GCO BusComp, so they group together in DAWs)
 # ---------------------------------------------------------------------------
 set(SAD_COMPANY_NAME      "GCO Studios")
-set(SAD_BUNDLE_ID         "com.gcostudios.gcodrums")
 set(SAD_MANUFACTURER_CODE "Gcos")
-set(SAD_PLUGIN_CODE       "Gdrm")
+if(SAD_KIT STREQUAL "Mirifico")
+    set(SAD_PRODUCT_NAME  "GCO Drums - Mirifico")
+    set(SAD_BUNDLE_ID     "com.gcostudios.gcodrumsmirifico")
+    set(SAD_PLUGIN_CODE   "Gdmf")
+    set(SAD_KIT_MIRIFICO  1)
+    set(SAD_BACKGROUND    Resources/mirifico/background.jpg)
+else()
+    set(SAD_PRODUCT_NAME  "GCO Drums - Studio A")
+    set(SAD_BUNDLE_ID     "com.gcostudios.gcodrums")
+    set(SAD_PLUGIN_CODE   "Gdrm")
+    set(SAD_KIT_MIRIFICO  0)
+    set(SAD_BACKGROUND    Resources/background.jpg)
+endif()
 
 option(SAD_COPY_AFTER_BUILD "Copy plugins to the system plugin folders after building" OFF)
 
@@ -48,7 +68,7 @@ juce_add_plugin(GCODrums
     BUNDLE_ID                   "${SAD_BUNDLE_ID}"
     PLUGIN_MANUFACTURER_CODE    "${SAD_MANUFACTURER_CODE}"
     PLUGIN_CODE                 "${SAD_PLUGIN_CODE}"
-    PRODUCT_NAME                "GCO Drums - Studio A"
+    PRODUCT_NAME                "${SAD_PRODUCT_NAME}"
     FORMATS                     ${SAD_FORMATS}
     IS_SYNTH                    TRUE
     NEEDS_MIDI_INPUT            TRUE
@@ -64,7 +84,7 @@ clap_juce_extensions_plugin(TARGET GCODrums
     CLAP_ID       "${SAD_BUNDLE_ID}"
     CLAP_FEATURES instrument drum sampler stereo)
 
-juce_add_binary_data(GCODrumsData SOURCES Resources/background.jpg Resources/gco_logo.png)
+juce_add_binary_data(GCODrumsData SOURCES ${SAD_BACKGROUND} Resources/gco_logo.png)
 
 target_sources(GCODrums PRIVATE
     Source/DrumLibrary.cpp
@@ -72,6 +92,7 @@ target_sources(GCODrums PRIVATE
     Source/PluginEditor.cpp)
 
 target_compile_definitions(GCODrums PUBLIC
+    SAD_KIT_MIRIFICO=${SAD_KIT_MIRIFICO}
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0

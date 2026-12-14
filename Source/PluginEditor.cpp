@@ -96,7 +96,8 @@ void LevelMeter::paint (juce::Graphics& g)
 //==============================================================================
 
 
-Pad::Pad (GCODrumsProcessor& p, int a, juce::Colour c) : proc (p), articulation (a), colour (c)
+Pad::Pad (GCODrumsProcessor& p, std::vector<int> arts, juce::String text, int n, int sel, juce::Colour c)
+    : proc (p), articulations (std::move (arts)), label (std::move (text)), note (n), selector (sel), colour (c)
 {
     setRepaintsOnMouseActivity (true);
     setTooltip ("Click to play. Click higher for a harder hit.");
@@ -112,17 +113,21 @@ void Pad::paint (juce::Graphics& g)
 
     g.setColour (colours::text);
     g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
-    g.drawText (sad::articulationName (articulation), r.removeFromTop (r.getHeight() * 0.6f), juce::Justification::centredBottom);
+    g.drawText (label, r.removeFromTop (r.getHeight() * 0.6f), juce::Justification::centredBottom);
 
+    juce::String sub = "GM " + juce::String (note);
+    if (selector >= 0)
+        if (auto* v = proc.apvts.getRawParameterValue (sad::selectorId (selector)))
+            sub << "  -  " << sad::selectorOptionName (selector, juce::jlimit (0, sad::selectorNumOptions (selector) - 1, (int) v->load()));
     g.setColour (colours::dim);
     g.setFont (juce::FontOptions (12.0f));
-    g.drawText ("GM " + juce::String (sad::articulationNote (articulation)), r, juce::Justification::centredTop);
+    g.drawText (sub, r, juce::Justification::centredTop);
 }
 
 void Pad::mouseDown (const juce::MouseEvent& e)
 {
     const int vel = juce::jlimit (1, 127, juce::roundToInt (juce::jmap ((float) e.y, 0.0f, (float) getHeight(), 127.0f, 15.0f)));
-    proc.triggerFromUI (sad::articulationNote (articulation), vel);
+    proc.triggerFromUI (note, vel);
 }
 
 void Pad::flash (float v) { glow = juce::jmax (glow, 0.35f + 0.65f * v); repaint(); }
@@ -945,7 +950,7 @@ GCODrumsPanel::GCODrumsPanel (GCODrumsProcessor& p)
     background = juce::ImageCache::getFromMemory (BinaryData::background_jpg, BinaryData::background_jpgSize);
     logo = juce::ImageCache::getFromMemory (BinaryData::gco_logo_png, BinaryData::gco_logo_pngSize);
 
-    title.setText ("GCO DRUMS - STUDIO A", juce::dontSendNotification);
+    title.setText (sad::titleText(), juce::dontSendNotification);
     title.setFont (juce::FontOptions (22.0f, juce::Font::bold));
     title.setColour (juce::Label::textColourId, colours::text);
     addAndMakeVisible (title);
@@ -963,13 +968,42 @@ GCODrumsPanel::GCODrumsPanel (GCODrumsProcessor& p)
     folderButton.onClick = [this] { chooseFolder(); };
     addAndMakeVisible (folderButton);
 
-    const juce::Colour padColours[] = { colours::close, colours::close.brighter (0.25f), colours::close.brighter (0.25f),
-                                        colours::close.brighter (0.5f), colours::close.brighter (0.5f),
-                                        colours::close.brighter (0.5f), colours::close.brighter (0.5f) };
+    // One pad per drum; drums that share a selector slot (e.g. two snares) share one pad.
     for (int a = 0; a < sad::NumArticulations; ++a)
     {
-        addAndMakeVisible (pads.add (new Pad (proc, a, padColours[a])));
         lastHits[(size_t) a] = proc.getHitCount (a);
+        const int s = sad::selectorOf (a);
+        if (s >= 0 && a != sad::selectorOption (s, 0))
+            continue;
+
+        std::vector<int> arts { a };
+        juce::String text = sad::articulationName (a);
+        if (s >= 0)
+        {
+            arts.clear();
+            for (int i = 0; i < sad::selectorNumOptions (s); ++i)
+                arts.push_back (sad::selectorOption (s, i));
+            text = juce::String (sad::selectorName (s)).toUpperCase();
+        }
+        const auto colour = a == 0 ? colours::close : colours::close.brighter (pads.size() < 3 ? 0.25f : 0.5f);
+        addAndMakeVisible (pads.add (new Pad (proc, arts, text, sad::articulationNote (a), s, colour)));
+    }
+
+    // Kit selectors (e.g. which snare plays)
+    for (int s = 0; s < sad::numSelectors; ++s)
+    {
+        auto* l = selectorLabels.add (new juce::Label ({}, juce::String (sad::selectorName (s)).toUpperCase()));
+        l->setFont (juce::FontOptions (12.0f, juce::Font::bold));
+        l->setColour (juce::Label::textColourId, colours::close);
+        l->setJustificationType (juce::Justification::centredRight);
+        addAndMakeVisible (l);
+
+        auto* box = selectorBoxes.add (new juce::ComboBox());
+        for (int i = 0; i < sad::selectorNumOptions (s); ++i)
+            box->addItem (sad::selectorOptionName (s, i), i + 1);
+        box->onChange = [this] { for (auto* pad : pads) pad->repaint(); };
+        addAndMakeVisible (box);
+        selectorAtts.add (new APVTS::ComboBoxAttachment (proc.apvts, sad::selectorId (s), *box));
     }
 
     for (int c = 0; c < sad::NumChannels; ++c)
@@ -1012,7 +1046,7 @@ void GCODrumsPanel::paint (juce::Graphics& g)
     if (background.isValid())
     {
         const float h = w * (float) background.getHeight() / (float) background.getWidth();
-        g.drawImage (background, juce::Rectangle<float> (0.0f, 40.0f - 0.40f * h, w, h), juce::RectanglePlacement::stretchToFit);
+        g.drawImage (background, juce::Rectangle<float> (0.0f, 40.0f - sad::photoOffset * h, w, h), juce::RectanglePlacement::stretchToFit);
     }
 
     juce::ColourGradient shade (juce::Colours::black.withAlpha (0.55f), 0.0f, 0.0f,
@@ -1055,13 +1089,20 @@ void GCODrumsPanel::resized()
     kit.setBounds (titleArea);
     folderButton.setBounds (header.removeFromRight (150).removeFromTop (30).withTrimmedTop (2));
     header.removeFromRight (10);
+    for (int s = selectorBoxes.size(); --s >= 0;)
+    {
+        auto row = header.removeFromRight (250).removeFromTop (30).withTrimmedTop (3);
+        selectorBoxes[s]->setBounds (row.removeFromRight (180));
+        selectorLabels[s]->setBounds (row.withTrimmedRight (6));
+        header.removeFromRight (10);
+    }
     status.setBounds (header.removeFromTop (30));
 
     r.removeFromTop (310);   // the kit photo shows here
     padsTop = r.getY() - 6;
     auto padRow = r.removeFromTop (62);
     const int padGap = 8;
-    const int pw = (padRow.getWidth() - (sad::NumArticulations - 1) * padGap) / sad::NumArticulations;
+    const int pw = (padRow.getWidth() - (pads.size() - 1) * padGap) / juce::jmax (1, pads.size());
     for (auto* pad : pads)
     {
         pad->setBounds (padRow.removeFromLeft (pw));
@@ -1114,15 +1155,18 @@ void GCODrumsPanel::timerCallback()
     master.meter.push (proc.takeMasterMeter());
     master.refreshFx (fxPanel.isVisible() && fxPanel.getChannel() == GCODrumsProcessor::masterFxIndex);
 
-    for (int a = 0; a < sad::NumArticulations; ++a)
+    for (auto* pad : pads)
     {
-        const int n = proc.getHitCount (a);
-        if (n != lastHits[(size_t) a])
+        for (int a : pad->getArticulations())
         {
-            lastHits[(size_t) a] = n;
-            pads[a]->flash (1.0f);
+            const int n = proc.getHitCount (a);
+            if (n != lastHits[(size_t) a])
+            {
+                lastHits[(size_t) a] = n;
+                pad->flash (1.0f);
+            }
         }
-        pads[a]->tick();
+        pad->tick();
     }
 
     const auto text = proc.getStatusText() + "   " + proc.getSamplesFolder().getFullPathName();
@@ -1147,7 +1191,7 @@ void GCODrumsPanel::toggleFx (int c)
 
 void GCODrumsPanel::chooseFolder()
 {
-    chooser = std::make_unique<juce::FileChooser> ("Choose the GCO Drums samples folder", proc.getSamplesFolder());
+    chooser = std::make_unique<juce::FileChooser> ("Choose the samples folder", proc.getSamplesFolder());
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
                           [this] (const juce::FileChooser& fc)
                           {
