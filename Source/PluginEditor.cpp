@@ -1,11 +1,12 @@
 #include "PluginEditor.h"
+#include "BinaryData.h"
 
 using namespace sadui;
 
 namespace colours
 {
     const juce::Colour background { 0xff15171a };
-    const juce::Colour panel      { 0xff1f2226 };
+    const juce::Colour panel      { 0xdc1c1f23 };   // translucent over the photo
     const juce::Colour panelEdge  { 0xff2c3036 };
     const juce::Colour text       { 0xffd8dade };
     const juce::Colour dim        { 0xff8a9099 };
@@ -52,27 +53,29 @@ void LevelMeter::paint (juce::Graphics& g)
 }
 
 //==============================================================================
-Pad::Pad (StudioADrumsProcessor& p, int a, juce::Colour c) : proc (p), articulation (a), colour (c)
+
+
+Pad::Pad (GCODrumsProcessor& p, int a, juce::Colour c) : proc (p), articulation (a), colour (c)
 {
     setRepaintsOnMouseActivity (true);
+    setTooltip ("Click to play. Click higher for a harder hit.");
 }
 
 void Pad::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat().reduced (2.0f);
-    g.setColour (colours::panel.interpolatedWith (colour, 0.12f + 0.55f * glow));
+    g.setColour (colours::panel.interpolatedWith (colour.withAlpha (0.9f), 0.10f + 0.6f * glow));
     g.fillRoundedRectangle (r, 8.0f);
     g.setColour (isMouseOver() ? colour : colour.withAlpha (0.55f));
     g.drawRoundedRectangle (r, 8.0f, 1.5f);
 
     g.setColour (colours::text);
-    g.setFont (juce::FontOptions (17.0f, juce::Font::bold));
-    g.drawText (sad::articulationName (articulation), r.removeFromTop (r.getHeight() * 0.62f), juce::Justification::centredBottom);
+    g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
+    g.drawText (sad::articulationName (articulation), r.removeFromTop (r.getHeight() * 0.6f), juce::Justification::centredBottom);
 
     g.setColour (colours::dim);
     g.setFont (juce::FontOptions (12.0f));
-    g.drawText ("GM " + juce::String (sad::articulationNote (articulation)) + "  -  click higher = harder",
-                r, juce::Justification::centredTop);
+    g.drawText ("GM " + juce::String (sad::articulationNote (articulation)), r, juce::Justification::centredTop);
 }
 
 void Pad::mouseDown (const juce::MouseEvent& e)
@@ -103,7 +106,7 @@ ChannelStrip::ChannelStrip (APVTS& state, int ch, juce::Colour c) : channel (ch)
     name.setColour (juce::Label::textColourId, colours::text);
     addAndMakeVisible (name);
 
-    output.addItemList (StudioADrumsProcessor::outputChoices(), 1);
+    output.addItemList (GCODrumsProcessor::outputChoices(), 1);
     output.setTooltip ("Output: Main mix or this channel's own direct output");
     addAndMakeVisible (output);
     outputAtt = std::make_unique<APVTS::ComboBoxAttachment> (state, id + "_out", output);
@@ -221,7 +224,7 @@ void MasterStrip::resized()
 }
 
 //==============================================================================
-StudioADrumsEditor::StudioADrumsEditor (StudioADrumsProcessor& p)
+GCODrumsEditor::GCODrumsEditor (GCODrumsProcessor& p)
     : AudioProcessorEditor (p), proc (p), master (p.apvts)
 {
     lnf.setColourScheme ({ colours::background, colours::panel, colours::panel,
@@ -235,10 +238,17 @@ StudioADrumsEditor::StudioADrumsEditor (StudioADrumsProcessor& p)
     lnf.setColour (juce::Slider::backgroundColourId, juce::Colour (0xff0e0f11));
     setLookAndFeel (&lnf);
 
-    title.setText ("STUDIO A DRUMS", juce::dontSendNotification);
+    background = juce::ImageCache::getFromMemory (BinaryData::background_jpg, BinaryData::background_jpgSize);
+
+    title.setText ("GCO DRUMS", juce::dontSendNotification);
     title.setFont (juce::FontOptions (22.0f, juce::Font::bold));
     title.setColour (juce::Label::textColourId, colours::text);
     addAndMakeVisible (title);
+
+    kit.setText (sad::kitName(), juce::dontSendNotification);
+    kit.setFont (juce::FontOptions (14.0f));
+    kit.setColour (juce::Label::textColourId, colours::close);
+    addAndMakeVisible (kit);
 
     status.setColour (juce::Label::textColourId, colours::dim);
     status.setFont (juce::FontOptions (12.5f));
@@ -248,7 +258,9 @@ StudioADrumsEditor::StudioADrumsEditor (StudioADrumsProcessor& p)
     folderButton.onClick = [this] { chooseFolder(); };
     addAndMakeVisible (folderButton);
 
-    const juce::Colour padColours[] = { colours::close, colours::close.brighter (0.25f), colours::shared };
+    const juce::Colour padColours[] = { colours::close, colours::close.brighter (0.25f), colours::close.brighter (0.25f),
+                                        colours::close.brighter (0.5f), colours::close.brighter (0.5f),
+                                        colours::close.brighter (0.5f), colours::close.brighter (0.5f) };
     for (int a = 0; a < sad::NumArticulations; ++a)
     {
         addAndMakeVisible (pads.add (new Pad (proc, a, padColours[a])));
@@ -260,19 +272,37 @@ StudioADrumsEditor::StudioADrumsEditor (StudioADrumsProcessor& p)
 
     addAndMakeVisible (master);
 
-    setSize (1160, 660);
+    setSize (1440, 900);
     startTimerHz (30);
 }
 
-StudioADrumsEditor::~StudioADrumsEditor()
+GCODrumsEditor::~GCODrumsEditor()
 {
     stopTimer();
     setLookAndFeel (nullptr);
 }
 
-void StudioADrumsEditor::paint (juce::Graphics& g)
+void GCODrumsEditor::paint (juce::Graphics& g)
 {
     g.fillAll (colours::background);
+
+    // Photo of the kit: scaled to the window width and shifted so the drums sit
+    // between the header and the pads. Darkened under the pads and the mixer.
+    const float w = (float) getWidth();
+    const float photoBottom = (float) padsTop;
+    if (background.isValid())
+    {
+        const float h = w * (float) background.getHeight() / (float) background.getWidth();
+        g.drawImage (background, juce::Rectangle<float> (0.0f, 40.0f - 0.36f * h, w, h), juce::RectanglePlacement::stretchToFit);
+    }
+
+    juce::ColourGradient shade (juce::Colours::black.withAlpha (0.55f), 0.0f, 0.0f,
+                                juce::Colours::black.withAlpha (0.45f), 0.0f, photoBottom, false);
+    shade.addColour (0.25, juce::Colours::black.withAlpha (0.05f));
+    g.setGradientFill (shade);
+    g.fillRect (getLocalBounds().toFloat().withBottom (photoBottom));
+    g.setColour (juce::Colours::black.withAlpha (0.86f));
+    g.fillRect (getLocalBounds().toFloat().withTop (photoBottom));
 
     auto label = [&] (juce::Rectangle<int> area, const juce::String& text, juce::Colour c)
     {
@@ -290,23 +320,27 @@ void StudioADrumsEditor::paint (juce::Graphics& g)
     label (masterArea, "OUT", colours::master);
 }
 
-void StudioADrumsEditor::resized()
+void GCODrumsEditor::resized()
 {
     auto r = getLocalBounds().reduced (14);
 
-    auto header = r.removeFromTop (34);
-    title.setBounds (header.removeFromLeft (260));
-    folderButton.setBounds (header.removeFromRight (150).reduced (0, 3));
+    auto header = r.removeFromTop (46);
+    auto titleArea = header.removeFromLeft (320);
+    title.setBounds (titleArea.removeFromTop (26));
+    kit.setBounds (titleArea);
+    folderButton.setBounds (header.removeFromRight (150).removeFromTop (30).withTrimmedTop (2));
     header.removeFromRight (10);
-    status.setBounds (header);
+    status.setBounds (header.removeFromTop (30));
 
-    r.removeFromTop (8);
-    auto padRow = r.removeFromTop (92);
-    const int pw = (padRow.getWidth() - 2 * 10) / 3;
+    r.removeFromTop (310);   // the kit photo shows here
+    padsTop = r.getY() - 6;
+    auto padRow = r.removeFromTop (62);
+    const int padGap = 8;
+    const int pw = (padRow.getWidth() - (sad::NumArticulations - 1) * padGap) / sad::NumArticulations;
     for (auto* pad : pads)
     {
         pad->setBounds (padRow.removeFromLeft (pw));
-        padRow.removeFromLeft (10);
+        padRow.removeFromLeft (padGap);
     }
 
     r.removeFromTop (12);
@@ -330,7 +364,7 @@ void StudioADrumsEditor::resized()
     master.setBounds (masterArea.withTrimmedTop (20));
 }
 
-void StudioADrumsEditor::timerCallback()
+void GCODrumsEditor::timerCallback()
 {
     for (int c = 0; c < sad::NumChannels; ++c)
         strips[c]->meter.push (proc.takeChannelMeter (c));
@@ -355,9 +389,9 @@ void StudioADrumsEditor::timerCallback()
     }
 }
 
-void StudioADrumsEditor::chooseFolder()
+void GCODrumsEditor::chooseFolder()
 {
-    chooser = std::make_unique<juce::FileChooser> ("Choose the Studio A Drums samples folder", proc.getSamplesFolder());
+    chooser = std::make_unique<juce::FileChooser> ("Choose the GCO Drums samples folder", proc.getSamplesFolder());
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
                           [this] (const juce::FileChooser& fc)
                           {

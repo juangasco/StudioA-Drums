@@ -4,11 +4,11 @@
 using namespace sad;
 
 //==============================================================================
-class StudioADrumsProcessor::LoaderThread : public juce::Thread
+class GCODrumsProcessor::LoaderThread : public juce::Thread
 {
 public:
-    LoaderThread (StudioADrumsProcessor& o, juce::File f)
-        : juce::Thread ("Studio A Drums sample loader"), owner (o), folder (std::move (f)) {}
+    LoaderThread (GCODrumsProcessor& o, juce::File f)
+        : juce::Thread ("GCO Drums sample loader"), owner (o), folder (std::move (f)) {}
 
     ~LoaderThread() override { cancel(); }
 
@@ -47,13 +47,13 @@ public:
     }
 
 private:
-    StudioADrumsProcessor& owner;
+    GCODrumsProcessor& owner;
     juce::File folder;
     std::atomic<bool> shouldCancel { false };
 };
 
 //==============================================================================
-juce::AudioProcessor::BusesProperties StudioADrumsProcessor::makeBuses()
+juce::AudioProcessor::BusesProperties GCODrumsProcessor::makeBuses()
 {
     auto buses = BusesProperties()
                      .withOutput ("Main", juce::AudioChannelSet::stereo(), true);
@@ -64,7 +64,7 @@ juce::AudioProcessor::BusesProperties StudioADrumsProcessor::makeBuses()
     return buses;
 }
 
-juce::StringArray StudioADrumsProcessor::outputChoices()
+juce::StringArray GCODrumsProcessor::outputChoices()
 {
     juce::StringArray choices { "Main" };
     for (int c = 0; c < NumChannels; ++c)
@@ -72,7 +72,7 @@ juce::StringArray StudioADrumsProcessor::outputChoices()
     return choices;
 }
 
-juce::AudioProcessorValueTreeState::ParameterLayout StudioADrumsProcessor::createLayout()
+juce::AudioProcessorValueTreeState::ParameterLayout GCODrumsProcessor::createLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
 
@@ -116,7 +116,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout StudioADrumsProcessor::creat
 }
 
 //==============================================================================
-StudioADrumsProcessor::StudioADrumsProcessor()
+GCODrumsProcessor::GCODrumsProcessor()
     : AudioProcessor (makeBuses()),
       apvts (*this, nullptr, "STATE", createLayout())
 {
@@ -137,8 +137,8 @@ StudioADrumsProcessor::StudioADrumsProcessor()
         a.fill (-1);
 
     juce::PropertiesFile::Options opts;
-    opts.applicationName     = "Studio A Drums";
-    opts.folderName          = "Studio A Drums";
+    opts.applicationName     = "GCO Drums";
+    opts.folderName          = "GCO Drums";
     opts.filenameSuffix      = "settings";
     opts.osxLibrarySubFolder = "Application Support";
     globalSettings = std::make_unique<juce::PropertiesFile> (opts);
@@ -149,7 +149,7 @@ StudioADrumsProcessor::StudioADrumsProcessor()
     startTimer (250);
 }
 
-StudioADrumsProcessor::~StudioADrumsProcessor()
+GCODrumsProcessor::~GCODrumsProcessor()
 {
     stopTimer();
     if (loader != nullptr)
@@ -157,14 +157,14 @@ StudioADrumsProcessor::~StudioADrumsProcessor()
     loader.reset();
 }
 
-juce::File StudioADrumsProcessor::defaultSamplesFolder()
+juce::File GCODrumsProcessor::defaultSamplesFolder()
 {
     return juce::File::getSpecialLocation (juce::File::userMusicDirectory)
-               .getChildFile ("Studio A Drums").getChildFile ("Samples");
+               .getChildFile ("GCO Drums").getChildFile ("Samples");
 }
 
 //==============================================================================
-void StudioADrumsProcessor::setSamplesFolder (const juce::File& folder)
+void GCODrumsProcessor::setSamplesFolder (const juce::File& folder)
 {
     samplesFolder = folder;
     if (globalSettings != nullptr && folder.isDirectory())
@@ -175,9 +175,9 @@ void StudioADrumsProcessor::setSamplesFolder (const juce::File& folder)
     startLoading (folder);
 }
 
-juce::File StudioADrumsProcessor::getSamplesFolder() const { return samplesFolder; }
+juce::File GCODrumsProcessor::getSamplesFolder() const { return samplesFolder; }
 
-juce::String StudioADrumsProcessor::getStatusText() const
+juce::String GCODrumsProcessor::getStatusText() const
 {
     if (loading)
         return "Loading samples...";
@@ -185,7 +185,7 @@ juce::String StudioADrumsProcessor::getStatusText() const
     return status;
 }
 
-void StudioADrumsProcessor::startLoading (const juce::File& folder)
+void GCODrumsProcessor::startLoading (const juce::File& folder)
 {
     if (loader != nullptr)
         loader->cancel();
@@ -195,7 +195,7 @@ void StudioADrumsProcessor::startLoading (const juce::File& folder)
     loader->startThread (juce::Thread::Priority::low);
 }
 
-void StudioADrumsProcessor::timerCallback()
+void GCODrumsProcessor::timerCallback()
 {
     // Free libraries that the audio thread no longer uses.
     const juce::SpinLock::ScopedLockType swap (swapLock);
@@ -209,7 +209,7 @@ void StudioADrumsProcessor::timerCallback()
                           ownedLibraries.end());
 }
 
-void StudioADrumsProcessor::installPendingLibrary()
+void GCODrumsProcessor::installPendingLibrary()
 {
     if (pendingLibrary.load() == nullptr)
         return;
@@ -231,7 +231,7 @@ void StudioADrumsProcessor::installPendingLibrary()
 }
 
 //==============================================================================
-void StudioADrumsProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+void GCODrumsProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     hostSampleRate = sampleRate;
     for (auto& b : channelBuffers)
@@ -245,7 +245,7 @@ void StudioADrumsProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
         v.stop();
 }
 
-bool StudioADrumsProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+bool GCODrumsProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
     if (! layouts.inputBuses.isEmpty())
         for (auto& in : layouts.inputBuses)
@@ -266,14 +266,14 @@ bool StudioADrumsProcessor::isBusesLayoutSupported (const BusesLayout& layouts) 
 }
 
 //==============================================================================
-void StudioADrumsProcessor::triggerFromUI (int note, int velocity)
+void GCODrumsProcessor::triggerFromUI (int note, int velocity)
 {
     const auto scope = padFifo.write (1);
     if (scope.blockSize1 > 0) padEvents[(size_t) scope.startIndex1] = { note, velocity };
     if (scope.blockSize2 > 0) padEvents[(size_t) scope.startIndex2] = { note, velocity };
 }
 
-void StudioADrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+void GCODrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
     const int numSamples = buffer.getNumSamples();
@@ -323,7 +323,7 @@ void StudioADrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     mixToOutputs (buffer, numSamples);
 }
 
-void StudioADrumsProcessor::handleMidi (const juce::MidiMessage& m)
+void GCODrumsProcessor::handleMidi (const juce::MidiMessage& m)
 {
     if (m.isNoteOn())   // any MIDI channel; velocity 0 is already a note-off
     {
@@ -342,7 +342,7 @@ void StudioADrumsProcessor::handleMidi (const juce::MidiMessage& m)
     }
 }
 
-void StudioADrumsProcessor::trigger (int art, int velocity)
+void GCODrumsProcessor::trigger (int art, int velocity)
 {
     auto* lib = currentLibrary;
     if (lib == nullptr)
@@ -431,14 +431,14 @@ static inline float hermite (const float* d, int len, double pos) noexcept
     return ((c3 * t + c2) * t + c1) * t + x0;
 }
 
-void StudioADrumsProcessor::renderVoices (int start, int num)
+void GCODrumsProcessor::renderVoices (int start, int num)
 {
     for (auto& v : voices)
         if (v.isActive())
             renderVoice (v, start, num);
 }
 
-void StudioADrumsProcessor::renderVoice (Voice& v, int start, int num)
+void GCODrumsProcessor::renderVoice (Voice& v, int start, int num)
 {
     const auto& hit = *v.hit;
     const double inc = hit.sampleRate / hostSampleRate;
@@ -500,7 +500,7 @@ void StudioADrumsProcessor::renderVoice (Voice& v, int start, int num)
 }
 
 //==============================================================================
-void StudioADrumsProcessor::mixToOutputs (juce::AudioBuffer<float>& buffer, int numSamples)
+void GCODrumsProcessor::mixToOutputs (juce::AudioBuffer<float>& buffer, int numSamples)
 {
     bool anySolo = false;
     for (auto& p : params)
@@ -559,7 +559,7 @@ void StudioADrumsProcessor::mixToOutputs (juce::AudioBuffer<float>& buffer, int 
 }
 
 //==============================================================================
-void StudioADrumsProcessor::getStateInformation (juce::MemoryBlock& dest)
+void GCODrumsProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     auto state = apvts.copyState();
     state.setProperty ("samplesPath", samplesFolder.getFullPathName(), nullptr);
@@ -567,7 +567,7 @@ void StudioADrumsProcessor::getStateInformation (juce::MemoryBlock& dest)
         copyXmlToBinary (*xml, dest);
 }
 
-void StudioADrumsProcessor::setStateInformation (const void* data, int size)
+void GCODrumsProcessor::setStateInformation (const void* data, int size)
 {
     if (auto xml = getXmlFromBinary (data, size))
     {
@@ -583,12 +583,12 @@ void StudioADrumsProcessor::setStateInformation (const void* data, int size)
     }
 }
 
-juce::AudioProcessorEditor* StudioADrumsProcessor::createEditor()
+juce::AudioProcessorEditor* GCODrumsProcessor::createEditor()
 {
-    return new StudioADrumsEditor (*this);
+    return new GCODrumsEditor (*this);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
-    return new StudioADrumsProcessor();
+    return new GCODrumsProcessor();
 }

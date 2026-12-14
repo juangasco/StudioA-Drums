@@ -1,4 +1,4 @@
-name: Build Studio A Drums
+name: Build GCO Drums
 
 on:
   push:
@@ -32,36 +32,36 @@ jobs:
       - name: Upload plugin
         uses: actions/upload-artifact@v4
         with:
-          name: StudioADrums-${{ matrix.name }}
+          name: GCODrums-${{ matrix.name }}
           retention-days: 14
           path: |
-            build/StudioADrums_artefacts/Release/VST3
-            build/StudioADrums_artefacts/Release/CLAP
-            build/StudioADrums_artefacts/Release/AU
-            build/StudioADrums_artefacts/Release/Standalone
+            build/GCODrums_artefacts/Release/VST3
+            build/GCODrums_artefacts/Release/CLAP
+            build/GCODrums_artefacts/Release/AU
+            build/GCODrums_artefacts/Release/Standalone
 
       - name: Package (Windows)
         if: github.event_name == 'release' && runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force pkg | Out-Null
-          Copy-Item -Recurse build/StudioADrums_artefacts/Release/VST3 pkg/VST3
-          Copy-Item -Recurse build/StudioADrums_artefacts/Release/CLAP pkg/CLAP
-          Copy-Item -Recurse build/StudioADrums_artefacts/Release/Standalone pkg/Standalone
+          Copy-Item -Recurse build/GCODrums_artefacts/Release/VST3 pkg/VST3
+          Copy-Item -Recurse build/GCODrums_artefacts/Release/CLAP pkg/CLAP
+          Copy-Item -Recurse build/GCODrums_artefacts/Release/Standalone pkg/Standalone
           Get-ChildItem pkg -Recurse -Include *.lib,*.exp,*.pdb | Remove-Item -Force
           Set-Location pkg
-          7z a ../StudioADrums-Windows.zip *
+          7z a ../GCODrums-Windows.zip *
 
       - name: Package (Mac)
         if: github.event_name == 'release' && runner.os == 'macOS'
         run: |
           mkdir pkg
-          cp -R build/StudioADrums_artefacts/Release/VST3 build/StudioADrums_artefacts/Release/CLAP build/StudioADrums_artefacts/Release/AU build/StudioADrums_artefacts/Release/Standalone pkg/
-          cd pkg && zip -ry ../StudioADrums-Mac.zip .
+          cp -R build/GCODrums_artefacts/Release/VST3 build/GCODrums_artefacts/Release/CLAP build/GCODrums_artefacts/Release/AU build/GCODrums_artefacts/Release/Standalone pkg/
+          cd pkg && zip -ry ../GCODrums-Mac.zip .
 
       - name: Upload to release
         if: github.event_name == 'release'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.event.release.tag_name }}" "StudioADrums-${{ matrix.name }}.zip" --clobber
+        run: gh release upload "${{ github.event.release.tag_name }}" "GCODrums-${{ matrix.name }}.zip" --clobber

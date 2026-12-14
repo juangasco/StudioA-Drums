@@ -6,7 +6,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "")
 
-project(StudioADrums VERSION 1.0.0)
+project(GCODrums VERSION 1.0.0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,9 +15,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Identity (same manufacturer as GCO BusComp, so they group together in DAWs)
 # ---------------------------------------------------------------------------
 set(SAD_COMPANY_NAME      "GCO Studios")
-set(SAD_BUNDLE_ID         "com.gcostudios.studioadrums")
+set(SAD_BUNDLE_ID         "com.gcostudios.gcodrums")
 set(SAD_MANUFACTURER_CODE "Gcos")
-set(SAD_PLUGIN_CODE       "SAdr")
+set(SAD_PLUGIN_CODE       "Gdrm")
 
 option(SAD_COPY_AFTER_BUILD "Copy plugins to the system plugin folders after building" OFF)
 
@@ -43,12 +43,12 @@ if(APPLE)
     list(APPEND SAD_FORMATS AU)
 endif()
 
-juce_add_plugin(StudioADrums
+juce_add_plugin(GCODrums
     COMPANY_NAME                "${SAD_COMPANY_NAME}"
     BUNDLE_ID                   "${SAD_BUNDLE_ID}"
     PLUGIN_MANUFACTURER_CODE    "${SAD_MANUFACTURER_CODE}"
     PLUGIN_CODE                 "${SAD_PLUGIN_CODE}"
-    PRODUCT_NAME                "Studio A Drums"
+    PRODUCT_NAME                "GCO Drums"
     FORMATS                     ${SAD_FORMATS}
     IS_SYNTH                    TRUE
     NEEDS_MIDI_INPUT            TRUE
@@ -60,23 +60,26 @@ juce_add_plugin(StudioADrums
     AU_MAIN_TYPE                kAudioUnitType_MusicDevice
     MICROPHONE_PERMISSION_ENABLED FALSE)
 
-clap_juce_extensions_plugin(TARGET StudioADrums
+clap_juce_extensions_plugin(TARGET GCODrums
     CLAP_ID       "${SAD_BUNDLE_ID}"
     CLAP_FEATURES instrument drum sampler stereo)
 
-target_sources(StudioADrums PRIVATE
+juce_add_binary_data(GCODrumsData SOURCES Resources/background.jpg)
+
+target_sources(GCODrums PRIVATE
     Source/DrumLibrary.cpp
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp)
 
-target_compile_definitions(StudioADrums PUBLIC
+target_compile_definitions(GCODrums PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_DISPLAY_SPLASH_SCREEN=0)
 
-target_link_libraries(StudioADrums
+target_link_libraries(GCODrums
     PRIVATE
+        GCODrumsData
         juce::juce_audio_utils
         juce::juce_audio_formats
     PUBLIC

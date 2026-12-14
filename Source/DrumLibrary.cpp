@@ -14,6 +14,10 @@ int channelForMic (const juce::String& mic)
         { "SN_TOP",     SnareTop },
         { "SN_BOT",     SnareBottom },
         { "SN_SIDE",    SnareSide },
+        { "TOM_1",      Tom1 },
+        { "TOM_2",      Tom2 },
+        { "TOM_3",      Tom3 },
+        { "TOM_4",      Tom4 },
         { "OH",         Overheads },
         { "ROOM_CLOSE", Room },
         { "ROOM",       Room },
@@ -46,22 +50,11 @@ int layerForVelocity (int velocity, int numLayers)
 
 juce::String Library::summary() const
 {
-    juce::StringArray parts;
-    for (int a = 0; a < NumArticulations; ++a)
-    {
-        const auto& art = articulations[(size_t) a];
-        if (art.layers.empty())
-            continue;
+    int drums = 0;
+    for (const auto& art : articulations)
+        drums += art.layers.empty() ? 0 : 1;
 
-        int hits = 0;
-        for (auto& l : art.layers)
-            hits += (int) l.roundRobins.size();
-
-        parts.add (juce::String (articulationName (a)).toLowerCase() + " "
-                   + juce::String ((int) art.layers.size()) + "v/" + juce::String (hits) + "h");
-    }
-
-    return juce::String (numFiles) + " samples (" + parts.joinIntoString (", ") + ")";
+    return juce::String (numFiles) + " samples, " + juce::String (drums) + " drums";
 }
 
 std::unique_ptr<Library> Library::load (const juce::File& root, const std::atomic<bool>& shouldCancel)
@@ -78,7 +71,7 @@ std::unique_ptr<Library> Library::load (const juce::File& root, const std::atomi
     formats.registerBasicFormats();
 
     // PREFIX _ MIC (may contain underscores) _ V<n> _ RR<m>
-    static const std::regex pattern ("^(KIK|SNR|XSTK)_(.+)_V([0-9]+)_RR([0-9]+)$", std::regex::icase);
+    static const std::regex pattern ("^(KIK|SNR|XSTK|TOM[1-4])_(.+)_V([0-9]+)_RR([0-9]+)$", std::regex::icase);
 
     struct Entry { int art, ch, layer, rr; juce::File file; };
     std::vector<Entry> entries;

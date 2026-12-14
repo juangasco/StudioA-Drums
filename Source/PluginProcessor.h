@@ -5,12 +5,12 @@
 #include "DrumLibrary.h"
 
 //==============================================================================
-class StudioADrumsProcessor : public juce::AudioProcessor,
+class GCODrumsProcessor : public juce::AudioProcessor,
                               private juce::Timer
 {
 public:
-    StudioADrumsProcessor();
-    ~StudioADrumsProcessor() override;
+    GCODrumsProcessor();
+    ~GCODrumsProcessor() override;
 
     //==============================================================================
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
@@ -22,7 +22,7 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
 
-    const juce::String getName() const override { return "Studio A Drums"; }
+    const juce::String getName() const override { return "GCO Drums"; }
     bool acceptsMidi() const override  { return true; }
     bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
@@ -142,5 +142,5 @@ private:
 
     std::unique_ptr<juce::PropertiesFile> globalSettings;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StudioADrumsProcessor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (GCODrumsProcessor)
 };

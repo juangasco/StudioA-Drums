@@ -18,17 +18,18 @@ private:
     int holdFrames = 0;
 };
 
-class Pad : public juce::Component
+class Pad : public juce::Component,
+            public juce::SettableTooltipClient
 {
 public:
-    Pad (StudioADrumsProcessor&, int articulation, juce::Colour);
+    Pad (GCODrumsProcessor&, int articulation, juce::Colour);
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void flash (float velocity01);
     void tick();
 
 private:
-    StudioADrumsProcessor& proc;
+    GCODrumsProcessor& proc;
     const int articulation;
     const juce::Colour colour;
     float glow = 0.0f;
@@ -73,12 +74,12 @@ private:
 } // namespace sadui
 
 //==============================================================================
-class StudioADrumsEditor : public juce::AudioProcessorEditor,
+class GCODrumsEditor : public juce::AudioProcessorEditor,
                            private juce::Timer
 {
 public:
-    explicit StudioADrumsEditor (StudioADrumsProcessor&);
-    ~StudioADrumsEditor() override;
+    explicit GCODrumsEditor (GCODrumsProcessor&);
+    ~GCODrumsEditor() override;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -87,10 +88,12 @@ private:
     void timerCallback() override;
     void chooseFolder();
 
-    StudioADrumsProcessor& proc;
+    GCODrumsProcessor& proc;
     juce::LookAndFeel_V4 lnf;
 
-    juce::Label title, status;
+    juce::TooltipWindow tooltips { this, 600 };
+    juce::Label title, kit, status;
+    juce::Image background;
     juce::TextButton folderButton { "Samples folder..." };
     std::unique_ptr<juce::FileChooser> chooser;
 
@@ -100,6 +103,7 @@ private:
     sadui::MasterStrip master;
 
     juce::Rectangle<int> closeArea, sharedArea, masterArea;
+    int padsTop = 0;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StudioADrumsEditor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (GCODrumsEditor)
 };
