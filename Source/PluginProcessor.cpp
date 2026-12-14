@@ -86,6 +86,28 @@ juce::AudioProcessorValueTreeState::ParameterLayout GCODrumsProcessor::createLay
         return juce::String (juce::roundToInt (std::abs (v) * 100.0f)) + (v < 0 ? "L" : "R");
     };
 
+    auto skewed = [] (float lo, float hi, float centre)
+    {
+        juce::NormalisableRange<float> r (lo, hi, 0.0f);
+        r.setSkewForCentre (centre);
+        return r;
+    };
+    auto linear = [] (float lo, float hi) { return juce::NormalisableRange<float> (lo, hi, 0.0f); };
+
+    using TextFn = std::function<juce::String (float, int)>;
+    TextFn hzText    = [] (float v, int) { return v >= 1000.0f ? juce::String (v / 1000.0f, 1) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz"; };
+    TextFn gainText  = [] (float v, int) { return (v > 0.05f ? "+" : "") + juce::String (v, 1) + " dB"; };
+    TextFn dbPlain   = [] (float v, int) { return juce::String (v, 1) + " dB"; };
+    TextFn qText     = [] (float v, int) { return juce::String (v, 2); };
+    TextFn ratioText = [] (float v, int) { return juce::String (v, 1) + ":1"; };
+    TextFn msText    = [] (float v, int) { return v < 10.0f ? juce::String (v, 1) + " ms" : juce::String (juce::roundToInt (v)) + " ms"; };
+
+    auto makeFloat = [] (const juce::String& pid, const juce::String& pname, juce::NormalisableRange<float> range, float def, TextFn text)
+    {
+        return std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { pid, 1 }, pname, range, def,
+                                                            juce::AudioParameterFloatAttributes().withStringFromValueFunction (text));
+    };
+
     for (int c = 0; c < NumChannels; ++c)
     {
         const juce::String id (channelId (c)), name (channelName (c));
@@ -104,6 +126,32 @@ juce::AudioProcessorValueTreeState::ParameterLayout GCODrumsProcessor::createLay
         group->addChild (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { id + "_phase", 1 }, name + " Phase", false));
         group->addChild (std::make_unique<juce::AudioParameterChoice> (
             juce::ParameterID { id + "_out", 1 }, name + " Output", outputChoices(), 0));
+
+        // EQ
+        group->addChild (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { id + "_eq_on", 1 }, name + " EQ On", false));
+        struct BandDefault { int type; float freq, q; };
+        const BandDefault defaults[] = { { LowShelf, 100.0f, 0.71f }, { Bell, 400.0f, 1.0f },
+                                         { Bell, 2500.0f, 1.0f }, { HighShelf, 8000.0f, 0.71f } };
+        juce::StringArray types;
+        for (int t = 0; t < NumBandTypes; ++t)
+            types.add (bandTypeName (t));
+
+        for (int b = 0; b < numEqBands; ++b)
+        {
+            const juce::String bid = id + "_b" + juce::String (b + 1), bname = name + " Band " + juce::String (b + 1);
+            group->addChild (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { bid + "_type", 1 }, bname + " Type", types, defaults[b].type));
+            group->addChild (makeFloat (bid + "_freq", bname + " Freq", skewed (20.0f, 20000.0f, 1000.0f), defaults[b].freq, hzText));
+            group->addChild (makeFloat (bid + "_gain", bname + " Gain", linear (-15.0f, 15.0f), 0.0f, gainText));
+            group->addChild (makeFloat (bid + "_q",    bname + " Q",    skewed (0.3f, 6.0f, 1.0f), defaults[b].q, qText));
+        }
+
+        // Compressor
+        group->addChild (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { id + "_comp_on", 1 }, name + " Comp On", false));
+        group->addChild (makeFloat (id + "_thr",    name + " Threshold", linear (-60.0f, 0.0f),           -18.0f, dbPlain));
+        group->addChild (makeFloat (id + "_ratio",  name + " Ratio",     skewed (1.0f, 20.0f, 4.0f),        4.0f,  ratioText));
+        group->addChild (makeFloat (id + "_att",    name + " Attack",    skewed (0.1f, 100.0f, 10.0f),     10.0f,  msText));
+        group->addChild (makeFloat (id + "_rel",    name + " Release",   skewed (10.0f, 1000.0f, 150.0f), 120.0f,  msText));
+        group->addChild (makeFloat (id + "_makeup", name + " Makeup",    linear (0.0f, 24.0f),              0.0f,  dbPlain));
 
         layout.add (std::move (group));
     }
@@ -130,6 +178,23 @@ GCODrumsProcessor::GCODrumsProcessor()
         p.solo   = apvts.getRawParameterValue (id + "_solo");
         p.phase  = apvts.getRawParameterValue (id + "_phase");
         p.output = apvts.getRawParameterValue (id + "_out");
+
+        p.eqOn      = apvts.getRawParameterValue (id + "_eq_on");
+        for (int b = 0; b < numEqBands; ++b)
+        {
+            const juce::String bid = id + "_b" + juce::String (b + 1);
+            auto& band = p.bands[(size_t) b];
+            band.type = apvts.getRawParameterValue (bid + "_type");
+            band.freq = apvts.getRawParameterValue (bid + "_freq");
+            band.gain = apvts.getRawParameterValue (bid + "_gain");
+            band.q    = apvts.getRawParameterValue (bid + "_q");
+        }
+        p.compOn    = apvts.getRawParameterValue (id + "_comp_on");
+        p.threshold = apvts.getRawParameterValue (id + "_thr");
+        p.ratio     = apvts.getRawParameterValue (id + "_ratio");
+        p.attack    = apvts.getRawParameterValue (id + "_att");
+        p.release   = apvts.getRawParameterValue (id + "_rel");
+        p.makeup    = apvts.getRawParameterValue (id + "_makeup");
     }
     masterVolume = apvts.getRawParameterValue ("master_vol");
 
@@ -241,6 +306,9 @@ void GCODrumsProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 
     lastGainL.fill (0.0f);
     lastGainR.fill (0.0f);
+
+    for (auto& fx : channelFx)
+        fx.prepare (sampleRate);
     lastMasterGain = 0.0f;
 
     for (auto& v : voices)
@@ -515,6 +583,16 @@ void GCODrumsProcessor::mixToOutputs (juce::AudioBuffer<float>& buffer, int numS
         const auto& p = params[(size_t) c];
         auto& cb = channelBuffers[(size_t) c];
 
+        // Insert effects (pre-fader): EQ, then compressor.
+        const auto fxs = getFxSettings (c);
+        if (fxs.eqOn || fxs.compOn)
+        {
+            const float gr = channelFx[(size_t) c].process (cb, numSamples, fxs);
+            auto& grm = gainReduction[(size_t) c];
+            if (gr > grm.load())
+                grm.store (gr);
+        }
+
         const float volDb = p.volume->load();
         const bool silent = p.mute->load() > 0.5f || (anySolo && p.solo->load() < 0.5f) || volDb <= -60.0f;
         float g = silent ? 0.0f : juce::Decibels::decibelsToGain (volDb);
@@ -558,6 +636,29 @@ void GCODrumsProcessor::mixToOutputs (juce::AudioBuffer<float>& buffer, int numS
     const float mpeak = main.getNumChannels() > 0 ? main.getMagnitude (0, numSamples) : 0.0f;
     if (mpeak > masterMeter.load())
         masterMeter.store (mpeak);
+}
+
+sad::FxSettings GCODrumsProcessor::getFxSettings (int ch) const
+{
+    const auto& p = params[(size_t) ch];
+    sad::FxSettings s;
+    s.eqOn      = p.eqOn->load() > 0.5f;
+    for (int b = 0; b < numEqBands; ++b)
+    {
+        const auto& src = p.bands[(size_t) b];
+        auto& dst = s.bands[(size_t) b];
+        dst.type = juce::jlimit (0, NumBandTypes - 1, (int) src.type->load());
+        dst.freq = src.freq->load();
+        dst.gain = src.gain->load();
+        dst.q    = src.q->load();
+    }
+    s.compOn    = p.compOn->load() > 0.5f;
+    s.threshold = p.threshold->load();
+    s.ratio     = p.ratio->load();
+    s.attackMs  = p.attack->load();
+    s.releaseMs = p.release->load();
+    s.makeup    = p.makeup->load();
+    return s;
 }
 
 //==============================================================================

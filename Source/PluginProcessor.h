@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "DrumLibrary.h"
+#include "ChannelFx.h"
 
 //==============================================================================
 class GCODrumsProcessor : public juce::AudioProcessor,
@@ -53,6 +54,11 @@ public:
     float takeChannelMeter (int ch) { return channelMeters[(size_t) ch].exchange (0.0f); }
     float takeMasterMeter()         { return masterMeter.exchange (0.0f); }
     int   getHitCount (int articulation) const { return hitCounters[(size_t) articulation].load(); }
+    float takeGainReduction (int ch)      { return gainReduction[(size_t) ch].exchange (0.0f); }
+
+    /** Current EQ / compressor settings of a channel (safe from any thread). */
+    sad::FxSettings getFxSettings (int ch) const;
+    double getCurrentSampleRate() const { return hostSampleRate; }
 
     /** Window scale (1 = 1440x900). Saved with the session and as the default for new instances. */
     std::atomic<float> uiScale { 0.7f };
@@ -130,7 +136,20 @@ private:
         std::atomic<float>* solo = nullptr;
         std::atomic<float>* phase = nullptr;
         std::atomic<float>* output = nullptr;
+
+        std::atomic<float>* eqOn = nullptr;
+        struct Band { std::atomic<float>* type = nullptr; std::atomic<float>* freq = nullptr;
+                      std::atomic<float>* gain = nullptr; std::atomic<float>* q = nullptr; };
+        std::array<Band, sad::numEqBands> bands;
+        std::atomic<float>* compOn = nullptr;
+        std::atomic<float>* threshold = nullptr;
+        std::atomic<float>* ratio = nullptr;
+        std::atomic<float>* attack = nullptr;
+        std::atomic<float>* release = nullptr;
+        std::atomic<float>* makeup = nullptr;
     };
+    std::array<sad::ChannelFx, sad::NumChannels> channelFx;
+    std::array<std::atomic<float>, sad::NumChannels> gainReduction {};
     std::array<ChannelParams, sad::NumChannels> params;
     std::atomic<float>* masterVolume = nullptr;
 

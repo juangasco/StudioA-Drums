@@ -42,7 +42,11 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
+    /** Lights the FX button when EQ/comp is on; shows it pressed while its panel is open. */
+    void refreshFx (bool panelOpenHere);
+
     LevelMeter meter;
+    std::function<void (int)> onFx;
 
 private:
     const int channel;
@@ -51,10 +55,72 @@ private:
     juce::ComboBox output;
     juce::Slider pan, fader;
     juce::TextButton mute { "M" }, solo { "S" }, phase { juce::String::fromUTF8 ("\xc3\x98") };
+    juce::TextButton fxButton { "EQ / COMP" };
+    std::atomic<float>* eqOnParam = nullptr;
+    std::atomic<float>* compOnParam = nullptr;
 
     std::unique_ptr<APVTS::ComboBoxAttachment> outputAtt;
     std::unique_ptr<APVTS::SliderAttachment> panAtt, faderAtt;
     std::unique_ptr<APVTS::ButtonAttachment> muteAtt, soloAtt, phaseAtt;
+};
+
+class EqCurve : public juce::Component
+{
+public:
+    explicit EqCurve (GCODrumsProcessor& p) : proc (p) {}
+    void setChannel (int c) { channel = c; repaint(); }
+    void paint (juce::Graphics&) override;
+
+private:
+    GCODrumsProcessor& proc;
+    int channel = 0;
+};
+
+/** Knob with a caption above and the value below. */
+struct FxKnob
+{
+    juce::Slider slider;
+    juce::Label caption;
+    std::unique_ptr<APVTS::SliderAttachment> attachment;
+};
+
+/** EQ + compressor editor for one channel, shown over the kit photo. */
+class FxPanel : public juce::Component,
+                private juce::Timer
+{
+public:
+    FxPanel (GCODrumsProcessor&);
+    void setChannel (int channel);
+    int getChannel() const { return channel; }
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+    std::function<void()> onClose;
+
+private:
+    void timerCallback() override;
+
+    GCODrumsProcessor& proc;
+    int channel = -1;
+
+    juce::Label title;
+    juce::TextButton closeButton { "Close" };
+    juce::TextButton eqOn { "EQ" }, compOn { "COMP" };
+    std::unique_ptr<APVTS::ButtonAttachment> eqOnAtt, compOnAtt;
+
+    EqCurve curve;
+    struct BandUi
+    {
+        juce::Label caption;
+        juce::ComboBox type;
+        FxKnob freq, gain, q;
+        std::unique_ptr<APVTS::ComboBoxAttachment> typeAtt;
+    };
+    std::array<BandUi, sad::numEqBands> bands;
+    std::array<FxKnob, 5> compKnobs;   // threshold, ratio, attack, release, makeup
+    float grDb = 0.0f;
+    juce::Rectangle<int> eqArea, compArea, grArea;
 };
 
 class MasterStrip : public juce::Component
@@ -90,6 +156,7 @@ public:
 private:
     void timerCallback() override;
     void chooseFolder();
+    void toggleFx (int channel);
 
     GCODrumsProcessor& proc;
     juce::LookAndFeel_V4 lnf;
@@ -105,6 +172,7 @@ private:
     std::array<int, sad::NumArticulations> lastHits {};
     juce::OwnedArray<sadui::ChannelStrip> strips;
     sadui::MasterStrip master;
+    sadui::FxPanel fxPanel;
 
     juce::Rectangle<int> closeArea, sharedArea, masterArea;
     int padsTop = 0;

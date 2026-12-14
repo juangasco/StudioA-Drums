@@ -9,6 +9,8 @@ Current kit: **SONOR Delite - Studio A**, my own kit recorded at Metropolis Stud
 - **GM note map**: 35/36 kick, 37 side stick, 38/40 snare, 50/48 tom 1, 47/45 tom 2, 43 tom 3, 41 tom 4. Any MIDI channel is accepted.
 - **Velocity layers and round robins**: every hit is chosen at random from the takes of its layer, never repeating the previous one. Within a layer the level is shaded slightly so the steps between layers are smooth.
 - **Mixer**: one channel per close mic (Kick In, Kick Out, Kick Port, Snare Top, Snare Bot, Snare Side, Tom 1-4) plus three **shared** channels (OH, Room, Room Far) that every drum feeds. Each channel has volume, pan, mute, solo and polarity.
+- **EQ and compressor on every channel**: press **EQ / COMP** on a channel to open its panel over the kit photo. The EQ has 4 bands, each one switchable between high pass, low shelf, bell, high shelf and low pass, with a response curve. The compressor has threshold, ratio, attack, release, makeup and a gain-reduction meter. Both are inserts before the channel fader, so they also affect the separate outputs.
+- **Resizable window**: drag the bottom-right corner; the UI keeps its proportions and remembers its size.
 - **Separate outputs**: the main stereo out plus one stereo output per mixer channel. Set a channel's output selector to its "Out N" to take it out of the main mix and mix it in your DAW. Enable the extra outputs in the host (for example, the multi-output version in Logic, or the output buses in Reaper/Cubase/Ableton). If an output is not enabled, that channel falls back to Main.
 - **MIDI in and out**: incoming MIDI passes through to the MIDI output, and clicks on the pads are sent out as MIDI on channel 10 (click higher on a pad for a harder hit).
 
