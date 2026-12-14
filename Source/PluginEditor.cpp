@@ -16,6 +16,46 @@ namespace colours
 }
 
 //==============================================================================
+void GcoLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height, float sliderPos,
+                                       float startAngle, float endAngle, juce::Slider& slider)
+{
+    const auto outline = slider.findColour (juce::Slider::rotarySliderOutlineColourId);
+    const auto fill    = slider.findColour (juce::Slider::rotarySliderFillColourId);
+
+    auto bounds = juce::Rectangle<int> (x, y, width, height).toFloat().reduced (10.0f);
+    const float radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) / 2.0f;
+    const float toAngle = startAngle + sliderPos * (endAngle - startAngle);
+    const float lineW = juce::jmin (8.0f, radius * 0.5f);
+    const float arcRadius = radius - lineW * 0.5f;
+    const auto centre = bounds.getCentre();
+    const juce::PathStrokeType stroke (lineW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+
+    juce::Path background;
+    background.addCentredArc (centre.x, centre.y, arcRadius, arcRadius, 0.0f, startAngle, endAngle, true);
+    g.setColour (outline);
+    g.strokePath (background, stroke);
+
+    if (slider.isEnabled())
+    {
+        const bool bipolar = slider.getProperties().getWithDefault ("bipolar", false);
+        const float fromAngle = bipolar ? (startAngle + endAngle) * 0.5f : startAngle;
+
+        if (std::abs (toAngle - fromAngle) > 0.01f)
+        {
+            juce::Path value;
+            value.addCentredArc (centre.x, centre.y, arcRadius, arcRadius, 0.0f,
+                                 juce::jmin (fromAngle, toAngle), juce::jmax (fromAngle, toAngle), true);
+            g.setColour (fill);
+            g.strokePath (value, stroke);
+        }
+    }
+
+    const auto thumb = centre.getPointOnCircumference (arcRadius, toAngle);
+    g.setColour (slider.findColour (juce::Slider::thumbColourId));
+    g.fillEllipse (juce::Rectangle<float> (lineW * 2.0f, lineW * 2.0f).withCentre (thumb));
+}
+
+//==============================================================================
 void LevelMeter::push (float peak)
 {
     const float db = juce::Decibels::gainToDecibels (peak, -100.0f);
@@ -117,6 +157,7 @@ ChannelStrip::ChannelStrip (APVTS& state, int ch, juce::Colour c) : channel (ch)
     pan.setColour (juce::Slider::thumbColourId, colour);
     pan.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     pan.setDoubleClickReturnValue (true, 0.0);
+    GcoLookAndFeel::makeBipolar (pan);
     addAndMakeVisible (pan);
     panAtt = std::make_unique<APVTS::SliderAttachment> (state, id + "_pan", pan);
 
@@ -311,6 +352,7 @@ FxPanel::FxPanel (GCODrumsProcessor& p) : proc (p), curve (p)
 
         setupKnob (band.freq, "FREQ");
         setupKnob (band.gain, "GAIN");
+        GcoLookAndFeel::makeBipolar (band.gain.slider);
         setupKnob (band.q, "Q");
         for (auto* k : { &band.freq, &band.gain, &band.q })
             k->slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 62, 16);

@@ -7,6 +7,16 @@ namespace sadui
 {
 using APVTS = juce::AudioProcessorValueTreeState;
 
+/** V4 look, but knobs marked "bipolar" (pan, EQ gain) fill from the centre. */
+class GcoLookAndFeel : public juce::LookAndFeel_V4
+{
+public:
+    void drawRotarySlider (juce::Graphics&, int x, int y, int width, int height, float sliderPos,
+                           float rotaryStartAngle, float rotaryEndAngle, juce::Slider&) override;
+
+    static void makeBipolar (juce::Slider& s) { s.getProperties().set ("bipolar", true); }
+};
+
 class LevelMeter : public juce::Component
 {
 public:
@@ -159,7 +169,7 @@ private:
     void toggleFx (int channel);
 
     GCODrumsProcessor& proc;
-    juce::LookAndFeel_V4 lnf;
+    sadui::GcoLookAndFeel lnf;
 
     juce::TooltipWindow tooltips { this, 600 };
     juce::Label title, kit, status;
