@@ -1,0 +1,105 @@
+#pragma once
+
+#include <juce_gui_extra/juce_gui_extra.h>
+#include "PluginProcessor.h"
+
+namespace sadui
+{
+using APVTS = juce::AudioProcessorValueTreeState;
+
+class LevelMeter : public juce::Component
+{
+public:
+    void push (float peak);
+    void paint (juce::Graphics&) override;
+
+private:
+    float levelDb = -100.0f, holdDb = -100.0f;
+    int holdFrames = 0;
+};
+
+class Pad : public juce::Component
+{
+public:
+    Pad (StudioADrumsProcessor&, int articulation, juce::Colour);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void flash (float velocity01);
+    void tick();
+
+private:
+    StudioADrumsProcessor& proc;
+    const int articulation;
+    const juce::Colour colour;
+    float glow = 0.0f;
+};
+
+class ChannelStrip : public juce::Component
+{
+public:
+    ChannelStrip (APVTS&, int channel, juce::Colour);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+    LevelMeter meter;
+
+private:
+    const int channel;
+    const juce::Colour colour;
+    juce::Label name;
+    juce::ComboBox output;
+    juce::Slider pan, fader;
+    juce::TextButton mute { "M" }, solo { "S" }, phase { juce::String::fromUTF8 ("\xc3\x98") };
+
+    std::unique_ptr<APVTS::ComboBoxAttachment> outputAtt;
+    std::unique_ptr<APVTS::SliderAttachment> panAtt, faderAtt;
+    std::unique_ptr<APVTS::ButtonAttachment> muteAtt, soloAtt, phaseAtt;
+};
+
+class MasterStrip : public juce::Component
+{
+public:
+    explicit MasterStrip (APVTS&);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+    LevelMeter meter;
+
+private:
+    juce::Label name;
+    juce::Slider fader;
+    std::unique_ptr<APVTS::SliderAttachment> faderAtt;
+};
+} // namespace sadui
+
+//==============================================================================
+class StudioADrumsEditor : public juce::AudioProcessorEditor,
+                           private juce::Timer
+{
+public:
+    explicit StudioADrumsEditor (StudioADrumsProcessor&);
+    ~StudioADrumsEditor() override;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    void timerCallback() override;
+    void chooseFolder();
+
+    StudioADrumsProcessor& proc;
+    juce::LookAndFeel_V4 lnf;
+
+    juce::Label title, status;
+    juce::TextButton folderButton { "Samples folder..." };
+    std::unique_ptr<juce::FileChooser> chooser;
+
+    juce::OwnedArray<sadui::Pad> pads;
+    std::array<int, sad::NumArticulations> lastHits {};
+    juce::OwnedArray<sadui::ChannelStrip> strips;
+    sadui::MasterStrip master;
+
+    juce::Rectangle<int> closeArea, sharedArea, masterArea;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StudioADrumsEditor)
+};
