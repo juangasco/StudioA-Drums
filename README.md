@@ -69,6 +69,10 @@ The plugin scans the folder and its subfolders for files named `PREFIX_MIC_V<lay
 
 Mic tokens: `KICK_IN`, `KICK_OUT`, `KICK_PORT`, `SN_TOP`, `SN_BOT`, `SN_SIDE`, `TOM_1`...`TOM_4`, `OH`, `ROOM_CLOSE`, `ROOM_FAR`. New takes or layers are picked up automatically as long as they follow this naming.
 
+## Samples license
+
+The samples are free to use in your music and productions, including commercial ones. The only condition: whenever possible, mention that they were used, for example *"Drums: GCO Drums - Studio A by GCO Studios"*. See [LICENSE-SAMPLES.md](LICENSE-SAMPLES.md).
+
 ## Building
 
 Every push builds the plugin for macOS (VST3, AU, CLAP, Standalone; universal binary) and Windows (VST3, CLAP, Standalone) with GitHub Actions. Download the builds from the run's **Artifacts**. Publishing a GitHub release also attaches `GCODrums-Mac.zip` and `GCODrums-Windows.zip` to it.
