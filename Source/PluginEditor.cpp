@@ -506,10 +506,22 @@ void EnvView::paint (juce::Graphics& g)
     r = r.reduced (4.0f, 5.0f);
 
     const auto e = proc.getEnvSettings (channel);
-    // Show: attack + decay, a short sustain, then the release (note-off at the dashed line).
-    const double a = e.attackMs * 0.001, d = e.decayMs * 0.001, rel = e.releaseMs * 0.001;
-    const double noteOff = a + juce::jmin (d, 2.0) + 0.15;
-    const double total = noteOff + rel;
+
+    // Fixed time scale (0..4 s) so a shorter release really looks shorter.
+    // The note-off (dashed line) is drawn after the attack and part of the decay.
+    constexpr double total = 4.0;
+    const double noteOff = juce::jmin (e.attackMs * 0.001 + juce::jmin (e.decayMs * 0.001, 1.0) + 0.1, 2.0);
+
+    // 1-second grid
+    g.setFont (juce::FontOptions (9.0f));
+    for (int s = 1; s < (int) total; ++s)
+    {
+        const float x = r.getX() + r.getWidth() * (float) (s / total);
+        g.setColour (juce::Colours::white.withAlpha (0.07f));
+        g.drawVerticalLine (juce::roundToInt (x), r.getY(), r.getBottom());
+        g.setColour (colours::dim.withAlpha (0.6f));
+        g.drawText (juce::String (s) + "s", juce::Rectangle<float> (x + 2.0f, r.getY(), 20.0f, 10.0f), juce::Justification::centredLeft);
+    }
 
     juce::Path p;
     const int steps = juce::jmax (2, (int) r.getWidth());
