@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_gui_extra/juce_gui_extra.h>
+#include <juce_dsp/juce_dsp.h>
 #include "PluginProcessor.h"
 
 namespace sadui
@@ -74,16 +75,43 @@ private:
     std::unique_ptr<APVTS::ButtonAttachment> muteAtt, soloAtt, phaseAtt;
 };
 
+/** EQ curve with draggable band points and a real-time analyzer (RTA) behind it.
+    Drag a point: frequency + gain. Mouse wheel over a point: Q. Double-click: gain to 0. */
 class EqCurve : public juce::Component
 {
 public:
-    explicit EqCurve (GCODrumsProcessor& p) : proc (p) {}
-    void setChannel (int c) { channel = c; repaint(); }
+    explicit EqCurve (GCODrumsProcessor&);
+    void setTarget (int fxIndex, const juce::String& paramPrefix);
+    void updateAnalyzer();
+
     void paint (juce::Graphics&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
+    juce::Rectangle<float> plotArea() const { return getLocalBounds().toFloat(); }
+    float xFor (double f) const;
+    double freqForX (float x) const;
+    float yFor (double db) const;
+    double dbForY (float y) const;
+    int bandAt (juce::Point<float>) const;
+    juce::RangedAudioParameter* param (int band, const char* suffix) const;
+    void setParam (juce::RangedAudioParameter*, float value);
+
     GCODrumsProcessor& proc;
-    int channel = 0;
+    int target = 0;
+    juce::String prefix;
+    int dragBand = -1, hoverBand = -1;
+
+    static constexpr int fftOrder = 12, fftSize = 1 << fftOrder;
+    juce::dsp::FFT fft { fftOrder };
+    juce::dsp::WindowingFunction<float> window { (size_t) fftSize, juce::dsp::WindowingFunction<float>::hann };
+    std::vector<float> history, incoming, fftData, spectrumDb;
 };
 
 /** Knob with a caption above and the value below. */
@@ -100,7 +128,9 @@ class FxPanel : public juce::Component,
 {
 public:
     FxPanel (GCODrumsProcessor&);
-    void setChannel (int channel);
+    ~FxPanel() override;
+    void setChannel (int channel);   // a mixer channel or GCODrumsProcessor::masterFxIndex
+    void visibilityChanged() override;
     int getChannel() const { return channel; }
 
     void paint (juce::Graphics&) override;
@@ -139,12 +169,17 @@ public:
     explicit MasterStrip (APVTS&);
     void paint (juce::Graphics&) override;
     void resized() override;
+    void refreshFx (bool panelOpenHere);
 
     LevelMeter meter;
+    std::function<void()> onFx;
 
 private:
     juce::Label name;
     juce::Slider fader;
+    juce::TextButton fxButton { "EQ / COMP" };
+    std::atomic<float>* eqOnParam = nullptr;
+    std::atomic<float>* compOnParam = nullptr;
     std::unique_ptr<APVTS::SliderAttachment> faderAtt;
 };
 } // namespace sadui

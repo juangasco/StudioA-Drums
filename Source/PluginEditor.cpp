@@ -241,18 +241,214 @@ void ChannelStrip::resized()
 }
 
 //==============================================================================
+EqCurve::EqCurve (GCODrumsProcessor& p) : proc (p)
+{
+    history.assign ((size_t) fftSize, 0.0f);
+    incoming.assign (16384, 0.0f);
+    fftData.assign ((size_t) fftSize * 2, 0.0f);
+    spectrumDb.assign ((size_t) fftSize / 2 + 1, -120.0f);
+}
+
+void EqCurve::setTarget (int fxIndex, const juce::String& paramPrefix)
+{
+    target = fxIndex;
+    prefix = paramPrefix;
+    dragBand = hoverBand = -1;
+    std::fill (history.begin(), history.end(), 0.0f);
+    std::fill (spectrumDb.begin(), spectrumDb.end(), -120.0f);
+    repaint();
+}
+
+static constexpr float curveRangeDb = 18.0f;
+static constexpr float rtaTopDb = 0.0f, rtaBottomDb = -84.0f;
+
+float EqCurve::xFor (double f) const
+{
+    const auto r = plotArea();
+    return r.getX() + r.getWidth() * (float) (std::log (f / 20.0) / std::log (1000.0));
+}
+
+double EqCurve::freqForX (float x) const
+{
+    const auto r = plotArea();
+    return 20.0 * std::pow (1000.0, (double) ((x - r.getX()) / r.getWidth()));
+}
+
+float EqCurve::yFor (double db) const
+{
+    const auto r = plotArea();
+    return juce::jmap ((float) juce::jlimit (-curveRangeDb, curveRangeDb, (float) db), -curveRangeDb, curveRangeDb, r.getBottom() - 2.0f, r.getY() + 2.0f);
+}
+
+double EqCurve::dbForY (float y) const
+{
+    const auto r = plotArea();
+    return juce::jmap (y, r.getBottom() - 2.0f, r.getY() + 2.0f, -curveRangeDb, curveRangeDb);
+}
+
+juce::RangedAudioParameter* EqCurve::param (int band, const char* suffix) const
+{
+    return proc.apvts.getParameter (prefix + "_b" + juce::String (band + 1) + suffix);
+}
+
+void EqCurve::setParam (juce::RangedAudioParameter* p, float value)
+{
+    if (p != nullptr)
+        p->setValueNotifyingHost (p->convertTo0to1 (p->getNormalisableRange().snapToLegalValue (value)));
+}
+
+int EqCurve::bandAt (juce::Point<float> pos) const
+{
+    const auto s = proc.getFxSettings (target);
+    int best = -1;
+    float bestDist = 12.0f;
+    for (int b = 0; b < sad::numEqBands; ++b)
+    {
+        const auto& band = s.bands[(size_t) b];
+        const juce::Point<float> c (xFor (juce::jlimit (20.0, 20000.0, (double) band.freq)),
+                                    yFor (sad::bandUsesGain (band.type) ? band.gain : 0.0));
+        const float d = c.getDistanceFrom (pos);
+        if (d < bestDist) { bestDist = d; best = b; }
+    }
+    return best;
+}
+
+void EqCurve::mouseMove (const juce::MouseEvent& e)
+{
+    const int b = bandAt (e.position);
+    if (b != hoverBand)
+    {
+        hoverBand = b;
+        setMouseCursor (b >= 0 ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+        repaint();
+    }
+}
+
+void EqCurve::mouseExit (const juce::MouseEvent&)
+{
+    if (dragBand < 0 && hoverBand >= 0) { hoverBand = -1; repaint(); }
+}
+
+void EqCurve::mouseDown (const juce::MouseEvent& e)
+{
+    dragBand = bandAt (e.position);
+    if (dragBand < 0)
+        return;
+
+    // Grabbing a point turns the EQ on.
+    if (auto* on = proc.apvts.getParameter (prefix + "_eq_on"); on != nullptr && on->getValue() < 0.5f)
+        on->setValueNotifyingHost (1.0f);
+
+    if (auto* f = param (dragBand, "_freq")) f->beginChangeGesture();
+    if (auto* g = param (dragBand, "_gain")) g->beginChangeGesture();
+}
+
+void EqCurve::mouseDrag (const juce::MouseEvent& e)
+{
+    if (dragBand < 0)
+        return;
+
+    const auto s = proc.getFxSettings (target);
+    setParam (param (dragBand, "_freq"), (float) juce::jlimit (20.0, 20000.0, freqForX (e.position.x)));
+    if (sad::bandUsesGain (s.bands[(size_t) dragBand].type))
+        setParam (param (dragBand, "_gain"), (float) juce::jlimit (-15.0, 15.0, dbForY (e.position.y)));
+    repaint();
+}
+
+void EqCurve::mouseUp (const juce::MouseEvent&)
+{
+    if (dragBand < 0)
+        return;
+    if (auto* f = param (dragBand, "_freq")) f->endChangeGesture();
+    if (auto* g = param (dragBand, "_gain")) g->endChangeGesture();
+    dragBand = -1;
+}
+
+void EqCurve::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    const int b = bandAt (e.position);
+    if (auto* g = b >= 0 ? param (b, "_gain") : nullptr)
+    {
+        g->beginChangeGesture();
+        setParam (g, 0.0f);
+        g->endChangeGesture();
+        repaint();
+    }
+}
+
+void EqCurve::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    const int b = dragBand >= 0 ? dragBand : bandAt (e.position);
+    auto* q = b >= 0 ? param (b, "_q") : nullptr;
+    if (q == nullptr)
+        return;
+
+    const float current = q->convertFrom0to1 (q->getValue());
+    const float delta = (std::abs (wheel.deltaY) > 1.0e-6f ? wheel.deltaY : wheel.deltaX) * (wheel.isReversed ? -1.0f : 1.0f);
+    q->beginChangeGesture();
+    setParam (q, current * std::pow (2.0f, delta * 2.0f));
+    q->endChangeGesture();
+    repaint();
+}
+
+void EqCurve::updateAnalyzer()
+{
+    const int n = proc.readAnalyzer (incoming.data(), (int) incoming.size());
+
+    if (n > 0)
+    {
+        // Slide the newest samples into the analysis window.
+        const int keep = juce::jmax (0, fftSize - n);
+        if (keep > 0)
+            std::memmove (history.data(), history.data() + (fftSize - keep), (size_t) keep * sizeof (float));
+        const int take = juce::jmin (n, fftSize);
+        std::memcpy (history.data() + keep, incoming.data() + (n - take), (size_t) take * sizeof (float));
+
+        std::copy (history.begin(), history.end(), fftData.begin());
+        std::fill (fftData.begin() + fftSize, fftData.end(), 0.0f);
+        window.multiplyWithWindowingTable (fftData.data(), (size_t) fftSize);
+        fft.performFrequencyOnlyForwardTransform (fftData.data());
+    }
+
+    for (size_t i = 0; i < spectrumDb.size(); ++i)
+    {
+        const float db = n > 0 ? juce::Decibels::gainToDecibels (fftData[i] * 4.0f / (float) fftSize, -120.0f) : -120.0f;
+        spectrumDb[i] = db > spectrumDb[i] ? db : juce::jmax (-120.0f, spectrumDb[i] - 2.0f);   // fast rise, slow fall
+    }
+}
+
 void EqCurve::paint (juce::Graphics& g)
 {
-    auto r = getLocalBounds().toFloat();
+    auto r = plotArea();
     g.setColour (juce::Colours::black.withAlpha (0.55f));
     g.fillRoundedRectangle (r, 4.0f);
 
     const double sr = proc.getSampleRate() > 0 ? proc.getSampleRate() : 48000.0;
-    const auto s = proc.getFxSettings (channel);
-    constexpr float range = 18.0f;
+    const auto s = proc.getFxSettings (target);
 
-    auto xFor = [&] (double f) { return r.getX() + r.getWidth() * (float) (std::log (f / 20.0) / std::log (1000.0)); };
-    auto yFor = [&] (double db) { return juce::jmap ((float) juce::jlimit (-range, range, (float) db), -range, range, r.getBottom() - 2.0f, r.getY() + 2.0f); };
+    // RTA (post-EQ) behind everything
+    {
+        juce::Path rta;
+        const int steps = juce::jmax (2, (int) r.getWidth() / 2);
+        rta.startNewSubPath (r.getX(), r.getBottom());
+        for (int i = 0; i <= steps; ++i)
+        {
+            const float x = r.getX() + r.getWidth() * (float) i / (float) steps;
+            const double f = freqForX (x);
+            const double binPos = f * fftSize / sr;
+            const int bin = juce::jlimit (0, (int) spectrumDb.size() - 2, (int) binPos);
+            const float frac = (float) (binPos - bin);
+            float db = spectrumDb[(size_t) bin] + frac * (spectrumDb[(size_t) bin + 1] - spectrumDb[(size_t) bin]);
+            db += 3.0f * (float) std::log2 (f / 1000.0);   // +3 dB/oct tilt so drums read naturally
+            rta.lineTo (x, juce::jmap (juce::jlimit (rtaBottomDb, rtaTopDb, db), rtaBottomDb, rtaTopDb, r.getBottom(), r.getY()));
+        }
+        rta.lineTo (r.getRight(), r.getBottom());
+        rta.closeSubPath();
+        g.setColour (colours::shared.withAlpha (0.18f));
+        g.fillPath (rta);
+        g.setColour (colours::shared.withAlpha (0.45f));
+        g.strokePath (rta, juce::PathStrokeType (1.0f));
+    }
 
     g.setFont (juce::FontOptions (10.0f));
     for (double f : { 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0 })
@@ -281,17 +477,18 @@ void EqCurve::paint (juce::Graphics& g)
     g.setColour (s.eqOn ? colours::close : colours::dim.withAlpha (0.6f));
     g.strokePath (p, juce::PathStrokeType (2.0f));
 
-    // One numbered dot per band, at its frequency and gain.
+    // One numbered point per band, at its frequency and gain. Drag them.
     g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
     for (int b = 0; b < sad::numEqBands; ++b)
     {
         const auto& band = s.bands[(size_t) b];
         const float x = xFor (juce::jlimit (20.0, 20000.0, (double) band.freq));
         const float y = yFor (sad::bandUsesGain (band.type) ? band.gain : 0.0);
-        auto dot = juce::Rectangle<float> (14.0f, 14.0f).withCentre ({ x, y });
-        g.setColour (juce::Colours::black.withAlpha (0.7f));
+        const bool hot = (b == hoverBand || b == dragBand);
+        auto dot = juce::Rectangle<float> (hot ? 18.0f : 14.0f, hot ? 18.0f : 14.0f).withCentre ({ x, y });
+        g.setColour (hot ? colours::close.withAlpha (0.9f) : juce::Colours::black.withAlpha (0.7f));
         g.fillEllipse (dot);
-        g.setColour (s.eqOn ? colours::close : colours::dim);
+        g.setColour (hot ? juce::Colours::black : (s.eqOn ? colours::close : colours::dim));
         g.drawEllipse (dot, 1.2f);
         g.drawText (juce::String (b + 1), dot, juce::Justification::centred);
     }
@@ -369,8 +566,10 @@ void FxPanel::setChannel (int c)
         return;
     channel = c;
 
-    const juce::String id (sad::channelId (c));
-    title.setText (juce::String (sad::channelName (c)) + "  -  EQ / COMPRESSOR", juce::dontSendNotification);
+    const bool isMaster = (c == GCODrumsProcessor::masterFxIndex);
+    const juce::String id = isMaster ? juce::String ("master") : juce::String (sad::channelId (c));
+    title.setText ((isMaster ? juce::String ("Master") : juce::String (sad::channelName (c))) + "  -  EQ / COMPRESSOR",
+                   juce::dontSendNotification);
 
     auto& state = proc.apvts;
     eqOnAtt.reset();
@@ -413,16 +612,31 @@ void FxPanel::setChannel (int c)
     }
     for (size_t i = 0; i < compKnobs.size(); ++i) setDefault (compKnobs[i], compIds[i]);
 
-    curve.setChannel (c);
+    curve.setTarget (c, id);
+    if (isVisible())
+        proc.setAnalyzerTarget (c);
     grDb = 0.0f;
     proc.takeGainReduction (c);
     startTimerHz (30);
+}
+
+FxPanel::~FxPanel()
+{
+    proc.setAnalyzerTarget (-1);
+}
+
+void FxPanel::visibilityChanged()
+{
+    proc.setAnalyzerTarget (isVisible() ? channel : -1);
 }
 
 void FxPanel::timerCallback()
 {
     if (! isVisible() || channel < 0)
         return;
+
+    curve.updateAnalyzer();
+    curve.repaint();
 
     for (auto& band : bands)
     {
@@ -437,7 +651,7 @@ void FxPanel::timerCallback()
 
     const float gr = proc.takeGainReduction (channel);
     grDb = gr > grDb ? gr : juce::jmax (0.0f, grDb - 0.8f);
-    repaint (grArea);
+    repaint (grArea.expanded (20, 20));   // includes the value above and the label below
 }
 
 void FxPanel::paint (juce::Graphics& g)
@@ -461,7 +675,8 @@ void FxPanel::paint (juce::Graphics& g)
     g.setColour (colours::dim);
     g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
     g.drawText ("GR", m.withY (m.getBottom() + 2.0f).withHeight (12.0f).expanded (8.0f, 0.0f), juce::Justification::centred);
-    g.drawText (juce::String (grDb, 1), m.withY (m.getY() - 14.0f).withHeight (12.0f).expanded (12.0f, 0.0f), juce::Justification::centred);
+    g.setColour (grDb > 0.05f ? juce::Colour (0xffe0453a).brighter (0.3f) : colours::dim);
+    g.drawText ((grDb > 0.05f ? "-" : "") + juce::String (grDb, 1), m.withY (m.getY() - 14.0f).withHeight (12.0f).expanded (16.0f, 0.0f), juce::Justification::centred);
 }
 
 void FxPanel::resized()
@@ -538,6 +753,26 @@ MasterStrip::MasterStrip (APVTS& state)
     faderAtt = std::make_unique<APVTS::SliderAttachment> (state, "master_vol", fader);
 
     addAndMakeVisible (meter);
+
+    eqOnParam   = state.getRawParameterValue ("master_eq_on");
+    compOnParam = state.getRawParameterValue ("master_comp_on");
+    fxButton.setTooltip ("Open the master EQ and compressor");
+    fxButton.setColour (juce::TextButton::buttonOnColourId, colours::master.withAlpha (0.85f));
+    fxButton.setColour (juce::TextButton::textColourOnId, juce::Colours::black);
+    fxButton.onClick = [this] { if (onFx) onFx(); };
+    addAndMakeVisible (fxButton);
+}
+
+void MasterStrip::refreshFx (bool panelOpenHere)
+{
+    const bool active = eqOnParam->load() > 0.5f || compOnParam->load() > 0.5f;
+    fxButton.setToggleState (panelOpenHere, juce::dontSendNotification);
+    const auto text = active ? colours::close.brighter (0.4f) : colours::dim;
+    if (fxButton.findColour (juce::TextButton::textColourOffId) != text)
+    {
+        fxButton.setColour (juce::TextButton::textColourOffId, text);
+        fxButton.setColour (juce::TextButton::buttonColourId, active ? colours::close.withAlpha (0.22f) : juce::Colour (0xff2a2e34));
+    }
 }
 
 void MasterStrip::paint (juce::Graphics& g)
@@ -559,7 +794,9 @@ void MasterStrip::resized()
     auto r = getLocalBounds().reduced (6);
     r.removeFromTop (3);
     name.setBounds (r.removeFromTop (20));
-    r.removeFromTop (130);
+    r.removeFromTop (121);
+    fxButton.setBounds (r.removeFromTop (22).reduced (1, 0));
+    r.removeFromTop (6);
     auto meterArea = r.removeFromRight (12);
     meter.setBounds (meterArea.withTrimmedBottom (24).withTrimmedTop (6));
     fader.setBounds (r);
@@ -583,7 +820,7 @@ GCODrumsPanel::GCODrumsPanel (GCODrumsProcessor& p)
     background = juce::ImageCache::getFromMemory (BinaryData::background_jpg, BinaryData::background_jpgSize);
     logo = juce::ImageCache::getFromMemory (BinaryData::gco_logo_png, BinaryData::gco_logo_pngSize);
 
-    title.setText ("GCO DRUMS", juce::dontSendNotification);
+    title.setText ("GCO DRUMS - STUDIO A", juce::dontSendNotification);
     title.setFont (juce::FontOptions (22.0f, juce::Font::bold));
     title.setColour (juce::Label::textColourId, colours::text);
     addAndMakeVisible (title);
@@ -617,6 +854,7 @@ GCODrumsPanel::GCODrumsPanel (GCODrumsProcessor& p)
 
     for (auto* s : strips)
         s->onFx = [this] (int c) { toggleFx (c); };
+    master.onFx = [this] { toggleFx (GCODrumsProcessor::masterFxIndex); };
     fxPanel.onClose = [this] { fxPanel.setVisible (false); };
     addChildComponent (fxPanel);
 
@@ -678,7 +916,7 @@ void GCODrumsPanel::resized()
     auto header = r.removeFromTop (46);
     logoArea = header.removeFromLeft (46).withSizeKeepingCentre (46, 46);
     header.removeFromLeft (10);
-    auto titleArea = header.removeFromLeft (300);
+    auto titleArea = header.removeFromLeft (400);
     title.setBounds (titleArea.removeFromTop (26));
     kit.setBounds (titleArea);
     folderButton.setBounds (header.removeFromRight (150).removeFromTop (30).withTrimmedTop (2));
@@ -728,6 +966,7 @@ void GCODrumsPanel::timerCallback()
         strips[c]->refreshFx (fxPanel.isVisible() && fxPanel.getChannel() == c);
     }
     master.meter.push (proc.takeMasterMeter());
+    master.refreshFx (fxPanel.isVisible() && fxPanel.getChannel() == GCODrumsProcessor::masterFxIndex);
 
     for (int a = 0; a < sad::NumArticulations; ++a)
     {

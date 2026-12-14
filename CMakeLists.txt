@@ -48,7 +48,7 @@ juce_add_plugin(GCODrums
     BUNDLE_ID                   "${SAD_BUNDLE_ID}"
     PLUGIN_MANUFACTURER_CODE    "${SAD_MANUFACTURER_CODE}"
     PLUGIN_CODE                 "${SAD_PLUGIN_CODE}"
-    PRODUCT_NAME                "GCO Drums"
+    PRODUCT_NAME                "GCO Drums - Studio A"
     FORMATS                     ${SAD_FORMATS}
     IS_SYNTH                    TRUE
     NEEDS_MIDI_INPUT            TRUE
@@ -81,6 +81,7 @@ target_link_libraries(GCODrums
     PRIVATE
         GCODrumsData
         juce::juce_audio_utils
+        juce::juce_dsp
         juce::juce_audio_formats
     PUBLIC
         juce::juce_recommended_config_flags

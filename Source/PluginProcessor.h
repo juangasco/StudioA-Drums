@@ -23,7 +23,7 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
 
-    const juce::String getName() const override { return "GCO Drums"; }
+    const juce::String getName() const override { return "GCO Drums - Studio A"; }
     bool acceptsMidi() const override  { return true; }
     bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
@@ -56,7 +56,15 @@ public:
     int   getHitCount (int articulation) const { return hitCounters[(size_t) articulation].load(); }
     float takeGainReduction (int ch)      { return gainReduction[(size_t) ch].exchange (0.0f); }
 
-    /** Current EQ / compressor settings of a channel (safe from any thread). */
+    /** Index used for the master bus in getFxSettings / takeGainReduction / analyzer. */
+    static constexpr int masterFxIndex = sad::NumChannels;
+
+    /** RTA: choose which channel (or masterFxIndex, or -1 for none) feeds the analyzer,
+        and read the samples collected since the last call (message thread). */
+    void setAnalyzerTarget (int target);
+    int readAnalyzer (float* dest, int maxSamples);
+
+    /** Current EQ / compressor settings of a channel or the master (safe from any thread). */
     sad::FxSettings getFxSettings (int ch) const;
     double getCurrentSampleRate() const { return hostSampleRate; }
 
@@ -148,8 +156,17 @@ private:
         std::atomic<float>* release = nullptr;
         std::atomic<float>* makeup = nullptr;
     };
+    void bindFx (ChannelParams&, const juce::String& id);
+    void pushAnalyzer (const juce::AudioBuffer<float>&, int numSamples);
+
+    ChannelParams masterFxParams;
     std::array<sad::ChannelFx, sad::NumChannels> channelFx;
-    std::array<std::atomic<float>, sad::NumChannels> gainReduction {};
+    sad::ChannelFx masterFx;
+    std::array<std::atomic<float>, sad::NumChannels + 1> gainReduction {};
+
+    std::atomic<int> analyzerTarget { -1 };
+    juce::AbstractFifo analyzerFifo { 16384 };
+    std::vector<float> analyzerBuffer;
     std::array<ChannelParams, sad::NumChannels> params;
     std::atomic<float>* masterVolume = nullptr;
 
