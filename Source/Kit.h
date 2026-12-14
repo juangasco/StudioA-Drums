@@ -99,6 +99,17 @@ inline int articulationForNote (int note)
     }
 }
 
+/** Whether a drum is recorded on a channel (close mics of that drum; shared mics take every drum). */
+inline bool drumUsesChannel (int a, int c)
+{
+    if (c >= numCloseChannels) return true;
+    if (a == Kick) return c >= KickIn && c <= KickSub;
+    if (a == Tom1Hit) return c == Tom1;
+    if (a == Tom2Hit) return c == Tom2;
+    if (a == Tom3Hit) return c == Tom3;
+    return c == SnareTop || c == SnareBottom;   // the snares, with the snares on or off
+}
+
 // Selectors: several recorded drums for one slot of the kit (one is played at a time).
 // A selector can have several rows (articulations of the same drum); the choice applies to all rows.
 constexpr int numSelectors = 1;
@@ -113,6 +124,11 @@ inline int selectorOption (int, int i, int row)
     return i == 0 ? SnareBrassOff : SnareSupraphonicOff;
 }
 inline const char* selectorOptionName (int, int i) { return i == 0 ? "Brass" : "Supraphonic"; }
+
+// Trigger inputs (audio in -> drum hits): name and the drum each input plays by default.
+constexpr int numTriggerInputs = 5;
+inline const char* triggerInputName (int i) { static const char* n[] = { "Kick", "Snare", "Tom 1", "Tom 2", "Floor Tom" }; return n[i]; }
+inline int triggerDefaultTarget (int i)     { static const int t[] = { Kick, SnareBrass, Tom1Hit, Tom2Hit, Tom3Hit }; return t[i]; }
 
 #else
 //==============================================================================
@@ -201,6 +217,18 @@ inline int articulationForNote (int note)
     }
 }
 
+/** Whether a drum is recorded on a channel (close mics of that drum; shared mics take every drum). */
+inline bool drumUsesChannel (int a, int c)
+{
+    if (c >= numCloseChannels) return true;
+    if (a == Kick) return c >= KickIn && c <= KickPort;
+    if (a == Tom1Hit) return c == Tom1;
+    if (a == Tom2Hit) return c == Tom2;
+    if (a == Tom3Hit) return c == Tom3;
+    if (a == Tom4Hit) return c == Tom4;
+    return c >= SnareTop && c <= SnareSide;   // snare and side stick
+}
+
 constexpr int numSelectors = 0;
 inline const char* selectorId (int)    { return ""; }
 inline const char* selectorName (int)  { return ""; }
@@ -209,6 +237,10 @@ inline int selectorNumRows (int)       { return 0; }
 inline const char* selectorRowName (int, int) { return ""; }
 inline int selectorOption (int, int, int) { return -1; }
 inline const char* selectorOptionName (int, int) { return ""; }
+
+constexpr int numTriggerInputs = 6;
+inline const char* triggerInputName (int i) { static const char* n[] = { "Kick", "Snare", "Tom 1", "Tom 2", "Tom 3", "Tom 4" }; return n[i]; }
+inline int triggerDefaultTarget (int i)     { static const int t[] = { Kick, Snare, Tom1Hit, Tom2Hit, Tom3Hit, Tom4Hit }; return t[i]; }
 #endif
 
 //==============================================================================
@@ -225,6 +257,31 @@ inline int selectorOf (int articulation, int& row)
                 }
     row = 0;
     return -1;
+}
+
+/** Drums that get their own pad, tune knob and trigger target: every drum, except that the drums
+    of a selector row share one slot (the first option stands for the row). */
+inline bool isSlotLeader (int articulation)
+{
+    int row = 0;
+    const int s = selectorOf (articulation, row);
+    return s < 0 || selectorOption (s, 0, row) == articulation;
+}
+
+/** The slot (leader articulation) an articulation belongs to. */
+inline int slotOf (int articulation)
+{
+    int row = 0;
+    const int s = selectorOf (articulation, row);
+    return s < 0 ? articulation : selectorOption (s, 0, row);
+}
+
+/** Display name of a slot ("KICK", "SNARE", "SNARE OFF", "TOM 1"...). */
+inline const char* slotName (int leader)
+{
+    int row = 0;
+    const int s = selectorOf (leader, row);
+    return s < 0 ? articulationName (leader) : selectorRowName (s, row);
 }
 
 } // namespace sad

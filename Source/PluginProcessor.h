@@ -63,6 +63,15 @@ public:
     static constexpr int numFxTargets = (int) sad::NumChannels + 1 + (int) sad::NumGroupBuses;
 
     float takeBusMeter (int bus) { return busMeters[(size_t) bus].exchange (0.0f); }
+    float takeLimiterGr()        { return limiterGr.exchange (0.0f); }
+    float takeTriggerMeter (int t) { return trigMeters[(size_t) t].exchange (0.0f); }
+    int   getTriggerHits (int t) const { return trigHits[(size_t) t].load(); }
+    bool  isTriggerInputConnected (int t) const { return t < getBusCount (true) && getBus (true, t)->isEnabled(); }
+
+    /** Parameter ID of a drum's tune knob ("tune_kik", "tune_snrb"...). */
+    static juce::String tuneParamId (int articulation);
+    /** Drums a trigger input can play (one per pad), in the order of the trigger's drum menu. */
+    static std::vector<int> triggerTargets();
 
     /** ADSR of a mic channel (for drawing). */
     sad::EnvSettings getEnvSettings (int ch) const;
@@ -94,6 +103,7 @@ private:
         int articulation = -1;
         int note = -1;
         double releaseAt = -1.0;   // seconds since the hit when the note-off arrived (ADSR release)
+        double pitch = 1.0;        // tune of the drum when it was hit
         juce::uint32 startedAt = 0;
         bool releasing = false;
         float fade = 1.0f;
@@ -167,6 +177,15 @@ private:
         std::atomic<float>* attack = nullptr;
         std::atomic<float>* release = nullptr;
         std::atomic<float>* makeup = nullptr;
+        std::atomic<float>* compType = nullptr;
+        std::atomic<float>* trOn = nullptr;
+        std::atomic<float>* trAttack = nullptr;
+        std::atomic<float>* trSustain = nullptr;
+        std::atomic<float>* satOn = nullptr;
+        std::atomic<float>* satType = nullptr;
+        std::atomic<float>* satDrive = nullptr;
+        std::atomic<float>* satMix = nullptr;
+        std::atomic<float>* satOut = nullptr;
 
         std::atomic<float>* envOn = nullptr;
         std::atomic<float>* envAttack = nullptr;
@@ -197,6 +216,41 @@ private:
     std::array<ChannelParams, sad::NumChannels> params;
     std::atomic<float>* masterVolume = nullptr;
     std::array<std::atomic<float>*, 4> selectorParams {};
+    std::array<std::atomic<float>*, sad::NumArticulations> tuneParams {};
+
+    // Master limiter
+    sad::Limiter limiter;
+    std::atomic<float>* limOn = nullptr;
+    std::atomic<float>* limGain = nullptr;
+    std::atomic<float>* limCeil = nullptr;
+    std::atomic<float>* limRelease = nullptr;
+    std::atomic<float> limiterGr { 0.0f };
+    void updateLatency();
+
+    // Trigger inputs
+    struct TriggerParams
+    {
+        std::atomic<float>* on = nullptr;
+        std::atomic<float>* target = nullptr;
+        std::atomic<float>* thr = nullptr;
+        std::atomic<float>* retrig = nullptr;
+        std::atomic<float>* dyn = nullptr;
+        std::atomic<float>* thru = nullptr;
+    };
+    struct TriggerState { bool armed = true; int cooldown = 0, collecting = 0; float peak = 0.0f; };
+    struct PendingOff { int note, samplesLeft; };
+    std::array<TriggerParams, sad::numTriggerInputs> trigParams;
+    std::array<TriggerState, sad::numTriggerInputs> trigState;
+    std::array<juce::AudioBuffer<float>, sad::numTriggerInputs> trigInputs;
+    std::array<bool, sad::numTriggerInputs> trigActive {};
+    std::array<std::atomic<float>, sad::numTriggerInputs> trigMeters {};
+    std::array<std::atomic<int>, sad::numTriggerInputs> trigHits {};
+    juce::AudioBuffer<float> thruBuffer;
+    bool anyTrigger = false;   // audio thread: a trigger input is active this block
+    std::vector<PendingOff> pendingOffs;
+    bool readTriggerInputs (juce::AudioBuffer<float>&, int numSamples);
+    void detectTriggers (juce::MidiBuffer&, int numSamples);
+    void flushPendingNoteOffs (juce::MidiBuffer&, int numSamples);
 
     // UI -> audio pad hits
     juce::AbstractFifo padFifo { 64 };

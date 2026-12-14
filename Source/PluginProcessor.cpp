@@ -62,6 +62,8 @@ juce::AudioProcessor::BusesProperties GCODrumsProcessor::makeBuses()
         buses = buses.withOutput (channelName (c), juce::AudioChannelSet::stereo(), false);
     for (int b = 0; b < NumGroupBuses; ++b)
         buses = buses.withOutput (groupBusName (b), juce::AudioChannelSet::stereo(), false);
+    for (int t = 0; t < numTriggerInputs; ++t)
+        buses = buses.withInput ("Trigger " + juce::String (t + 1) + " " + triggerInputName (t), juce::AudioChannelSet::stereo(), false);
 
     return buses;
 }
@@ -114,6 +116,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout GCODrumsProcessor::createLay
     TextFn qText     = [] (float v, int) { return juce::String (v, 2); };
     TextFn ratioText = [] (float v, int) { return juce::String (v, 1) + ":1"; };
     TextFn pctText   = [] (float v, int) { return juce::String (juce::roundToInt (v)) + " %"; };
+    TextFn pctSigned = [] (float v, int) { return (v > 0.5f ? "+" : "") + juce::String (juce::roundToInt (v)) + " %"; };
+    TextFn stText    = [] (float v, int) { return (v > 0.005f ? "+" : "") + juce::String (v, 1) + " st"; };
     TextFn msText    = [] (float v, int) { return v < 10.0f ? juce::String (v, 1) + " ms" : juce::String (juce::roundToInt (v)) + " ms"; };
 
     auto makeFloat = [] (const juce::String& pid, const juce::String& pname, juce::NormalisableRange<float> range, float def, TextFn text)
@@ -146,11 +150,32 @@ juce::AudioProcessorValueTreeState::ParameterLayout GCODrumsProcessor::createLay
 
         // Compressor
         group->addChild (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { id + "_comp_on", 1 }, name + " Comp On", false));
+        {
+            juce::StringArray compTypes;
+            for (int t = 0; t < NumCompTypes; ++t) compTypes.add (compTypeName (t));
+            group->addChild (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { id + "_comp_type", 1 }, name + " Comp Type", compTypes, 0));
+        }
         group->addChild (makeFloat (id + "_thr",    name + " Threshold", linear (-60.0f, 0.0f),           -18.0f, dbPlain));
         group->addChild (makeFloat (id + "_ratio",  name + " Ratio",     skewed (1.0f, 20.0f, 4.0f),        4.0f,  ratioText));
         group->addChild (makeFloat (id + "_att",    name + " Attack",    skewed (0.1f, 100.0f, 10.0f),     10.0f,  msText));
         group->addChild (makeFloat (id + "_rel",    name + " Release",   skewed (10.0f, 1000.0f, 150.0f), 120.0f,  msText));
         group->addChild (makeFloat (id + "_makeup", name + " Makeup",    linear (0.0f, 24.0f),              0.0f,  dbPlain));
+
+        // Transient designer
+        group->addChild (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { id + "_tr_on", 1 }, name + " Transient On", false));
+        group->addChild (makeFloat (id + "_tr_att", name + " Transient Attack",  linear (-100.0f, 100.0f), 0.0f, pctSigned));
+        group->addChild (makeFloat (id + "_tr_sus", name + " Transient Sustain", linear (-100.0f, 100.0f), 0.0f, pctSigned));
+
+        // Saturation
+        group->addChild (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { id + "_sat_on", 1 }, name + " Drive On", false));
+        {
+            juce::StringArray satTypes;
+            for (int t = 0; t < NumSatTypes; ++t) satTypes.add (satTypeName (t));
+            group->addChild (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { id + "_sat_type", 1 }, name + " Drive Type", satTypes, 0));
+        }
+        group->addChild (makeFloat (id + "_sat_drive", name + " Drive",     linear (0.0f, 36.0f),    6.0f,   dbPlain));
+        group->addChild (makeFloat (id + "_sat_mix",   name + " Drive Mix", linear (0.0f, 100.0f),   100.0f, pctText));
+        group->addChild (makeFloat (id + "_sat_out",   name + " Drive Out", linear (-24.0f, 12.0f),  0.0f,   dbPlain));
 
     };
 
@@ -218,7 +243,40 @@ juce::AudioProcessorValueTreeState::ParameterLayout GCODrumsProcessor::createLay
         juce::ParameterID { "master_vol", 1 }, "Master Volume", volumeRange, 0.0f,
         juce::AudioParameterFloatAttributes().withLabel ("dB").withStringFromValueFunction (dbText)));
     addFx (*masterGroup, "master", "Master");
+    masterGroup->addChild (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "master_lim_on", 1 }, "Limiter On", false));
+    masterGroup->addChild (makeFloat ("master_lim_gain", "Limiter Gain",    linear (0.0f, 24.0f),     0.0f,   dbPlain));
+    masterGroup->addChild (makeFloat ("master_lim_ceil", "Limiter Ceiling", linear (-12.0f, 0.0f),   -0.3f,   dbPlain));
+    masterGroup->addChild (makeFloat ("master_lim_rel",  "Limiter Release", skewed (5.0f, 1000.0f, 100.0f), 100.0f, msText));
     layout.add (std::move (masterGroup));
+
+    // Tune per drum (all mics of the drum, overheads and rooms included)
+    auto tuneGroup = std::make_unique<juce::AudioProcessorParameterGroup> ("tune", "Tune", " | ");
+    for (int a = 0; a < NumArticulations; ++a)
+        if (isSlotLeader (a))
+            tuneGroup->addChild (makeFloat (tuneParamId (a), juce::String (slotName (a)).toLowerCase().replaceCharacter (' ', '_') + " tune",
+                                            linear (-12.0f, 12.0f), 0.0f, stText));
+    layout.add (std::move (tuneGroup));
+
+    // Trigger inputs
+    juce::StringArray targets;
+    for (int a : triggerTargets())
+        targets.add (juce::String (slotName (a)).toLowerCase().replace ("snare off", "Snare Off").replace ("snare", "Snare")
+                         .replace ("kick", "Kick").replace ("tom", "Tom").replace ("side stick", "Side Stick"));
+    auto trigGroup = std::make_unique<juce::AudioProcessorParameterGroup> ("trigger", "Trigger", " | ");
+    for (int t = 0; t < numTriggerInputs; ++t)
+    {
+        const juce::String id = "trig" + juce::String (t + 1), name = "Trigger " + juce::String (t + 1);
+        int def = 0;
+        const auto tl = triggerTargets();
+        for (int i = 0; i < (int) tl.size(); ++i) if (tl[(size_t) i] == slotOf (triggerDefaultTarget (t))) def = i;
+        trigGroup->addChild (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { id + "_on", 1 }, name + " On", false));
+        trigGroup->addChild (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { id + "_target", 1 }, name + " Drum", targets, def));
+        trigGroup->addChild (makeFloat (id + "_thr",   name + " Threshold", linear (-60.0f, 0.0f), -24.0f, dbPlain));
+        trigGroup->addChild (makeFloat (id + "_retrig", name + " Retrigger", skewed (5.0f, 250.0f, 40.0f), 40.0f, msText));
+        trigGroup->addChild (makeFloat (id + "_dyn",   name + " Dynamics",  linear (6.0f, 60.0f), 30.0f, dbPlain));
+        trigGroup->addChild (makeFloat (id + "_thru",  name + " Thru",      volumeRange, -60.0f, dbText));
+    }
+    layout.add (std::move (trigGroup));
 
     return layout;
 }
@@ -242,6 +300,15 @@ void GCODrumsProcessor::bindFx (ChannelParams& p, const juce::String& id)
     p.attack    = apvts.getRawParameterValue (id + "_att");
     p.release   = apvts.getRawParameterValue (id + "_rel");
     p.makeup    = apvts.getRawParameterValue (id + "_makeup");
+    p.compType  = apvts.getRawParameterValue (id + "_comp_type");
+    p.trOn      = apvts.getRawParameterValue (id + "_tr_on");
+    p.trAttack  = apvts.getRawParameterValue (id + "_tr_att");
+    p.trSustain = apvts.getRawParameterValue (id + "_tr_sus");
+    p.satOn     = apvts.getRawParameterValue (id + "_sat_on");
+    p.satType   = apvts.getRawParameterValue (id + "_sat_type");
+    p.satDrive  = apvts.getRawParameterValue (id + "_sat_drive");
+    p.satMix    = apvts.getRawParameterValue (id + "_sat_mix");
+    p.satOut    = apvts.getRawParameterValue (id + "_sat_out");
 }
 
 GCODrumsProcessor::GCODrumsProcessor()
@@ -269,6 +336,26 @@ GCODrumsProcessor::GCODrumsProcessor()
     masterVolume = apvts.getRawParameterValue ("master_vol");
     for (int s = 0; s < numSelectors; ++s)
         selectorParams[(size_t) s] = apvts.getRawParameterValue (selectorId (s));
+
+    limOn      = apvts.getRawParameterValue ("master_lim_on");
+    limGain    = apvts.getRawParameterValue ("master_lim_gain");
+    limCeil    = apvts.getRawParameterValue ("master_lim_ceil");
+    limRelease = apvts.getRawParameterValue ("master_lim_rel");
+
+    for (int a = 0; a < NumArticulations; ++a)
+        tuneParams[(size_t) a] = apvts.getRawParameterValue (tuneParamId (slotOf (a)));
+
+    for (int t = 0; t < numTriggerInputs; ++t)
+    {
+        const juce::String id = "trig" + juce::String (t + 1);
+        auto& tp = trigParams[(size_t) t];
+        tp.on     = apvts.getRawParameterValue (id + "_on");
+        tp.target = apvts.getRawParameterValue (id + "_target");
+        tp.thr    = apvts.getRawParameterValue (id + "_thr");
+        tp.retrig = apvts.getRawParameterValue (id + "_retrig");
+        tp.dyn    = apvts.getRawParameterValue (id + "_dyn");
+        tp.thru   = apvts.getRawParameterValue (id + "_thru");
+    }
     bindFx (masterFxParams, "master");
 
     for (int b = 0; b < NumGroupBuses; ++b)
@@ -352,6 +439,8 @@ void GCODrumsProcessor::startLoading (const juce::File& folder)
 
 void GCODrumsProcessor::timerCallback()
 {
+    updateLatency();
+
     // Free libraries that the audio thread no longer uses.
     const juce::SpinLock::ScopedLockType swap (swapLock);
     const juce::ScopedLock sl (ownedLock);
@@ -395,11 +484,20 @@ void GCODrumsProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     lastGainL.fill (0.0f);
     lastGainR.fill (0.0f);
 
+    const int maxBlock = juce::jmax (samplesPerBlock, 512);
     for (auto& fx : channelFx)
-        fx.prepare (sampleRate);
-    masterFx.prepare (sampleRate);
+        fx.prepare (sampleRate, maxBlock);
+    masterFx.prepare (sampleRate, maxBlock);
+    limiter.prepare (sampleRate);
+    for (auto& b : trigInputs)
+        b.setSize (1, maxBlock, false, true, false);
+    thruBuffer.setSize (2, maxBlock, false, true, false);
+    for (auto& st : trigState)
+        st = {};
+    pendingOffs.clear();
+    pendingOffs.reserve (64);
     for (auto& fx : busFx)
-        fx.prepare (sampleRate);
+        fx.prepare (sampleRate, maxBlock);
     for (auto& b : busBuffers)
         b.setSize (2, juce::jmax (samplesPerBlock, 512), false, true, false);
     lastBusGainL.fill (0.0f);
@@ -412,10 +510,9 @@ void GCODrumsProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 
 bool GCODrumsProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
-    if (! layouts.inputBuses.isEmpty())
-        for (auto& in : layouts.inputBuses)
-            if (! in.isDisabled())
-                return false;
+    for (auto& in : layouts.inputBuses)   // trigger inputs: off, mono or stereo
+        if (! in.isDisabled() && in != juce::AudioChannelSet::mono() && in != juce::AudioChannelSet::stereo())
+            return false;
 
     if (layouts.outputBuses.isEmpty() || layouts.outputBuses[0] != juce::AudioChannelSet::stereo())
         return false;
@@ -442,12 +539,20 @@ void GCODrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 {
     juce::ScopedNoDenormals noDenormals;
     const int numSamples = buffer.getNumSamples();
+
+    // Trigger inputs share the buffer with the outputs: read them before clearing.
+    anyTrigger = readTriggerInputs (buffer, numSamples);
     buffer.clear();
 
     if (numSamples <= 0)
         return;
 
     installPendingLibrary();
+
+    // Audio triggers become MIDI notes too (so they also reach MIDI out), plus their note-offs.
+    if (anyTrigger)
+        detectTriggers (midi, numSamples);
+    flushPendingNoteOffs (midi, numSamples);
 
     // Pad hits from the UI become real MIDI, so they also reach MIDI out (GM drum channel 10).
     {
@@ -512,7 +617,7 @@ void GCODrumsProcessor::handleMidi (const juce::MidiMessage& m)
         // Starts the ADSR release of the hits played by this note.
         for (auto& v : voices)
             if (v.isActive() && v.note == m.getNoteNumber() && v.releaseAt < 0.0)
-                v.releaseAt = v.position / v.hit->sampleRate;
+                v.releaseAt = v.position / (v.hit->sampleRate * v.pitch);
     }
     else if (m.isAllNotesOff() || m.isAllSoundOff())
     {
@@ -590,6 +695,7 @@ void GCODrumsProcessor::trigger (int art, int velocity, int note)
     slot->articulation = art;
     slot->note = note;
     slot->releaseAt = -1.0;
+    slot->pitch = std::pow (2.0, (double) tuneParams[(size_t) art]->load() / 12.0);
     slot->startedAt = ++voiceClock;
     slot->releasing = false;
     slot->fade = 1.0f;
@@ -626,7 +732,7 @@ void GCODrumsProcessor::renderVoices (int start, int num)
 void GCODrumsProcessor::renderVoice (Voice& v, int start, int num)
 {
     const auto& hit = *v.hit;
-    const double inc = hit.sampleRate / hostSampleRate;
+    const double inc = hit.sampleRate / hostSampleRate * v.pitch;   // tune: all mics of the hit together
     const bool exactRate = std::abs (inc - 1.0) < 1.0e-12;
 
     for (int c = 0; c < NumChannels; ++c)
@@ -646,7 +752,8 @@ void GCODrumsProcessor::renderVoice (Voice& v, int start, int num)
 
         // ADSR: evaluated every 16 samples and interpolated in between.
         const auto& env = envCache[(size_t) c];
-        const double t0 = v.position / hit.sampleRate, dt = inc / hit.sampleRate;
+        // envelope time runs in output time, so tune does not change the ADSR timing
+        const double t0 = v.position / (hit.sampleRate * v.pitch), dt = 1.0 / hostSampleRate;
         float envA = 1.0f, envB = 1.0f;
 
         for (int i = 0; i < num; ++i)
@@ -756,7 +863,7 @@ void GCODrumsProcessor::mixToOutputs (juce::AudioBuffer<float>& buffer, int numS
     auto processFx = [&] (sad::ChannelFx& fx, int target, juce::AudioBuffer<float>& b)
     {
         const auto s = getFxSettings (target);
-        if (s.eqOn || s.compOn)
+        if (s.eqOn || s.compOn || s.trOn || s.satOn)
         {
             const float gr = fx.process (b, numSamples, s);
             auto& grm = gainReduction[(size_t) target];
@@ -814,9 +921,14 @@ void GCODrumsProcessor::mixToOutputs (juce::AudioBuffer<float>& buffer, int numS
 
     auto main = getBusBuffer (buffer, false, 0);
 
+    // Trigger inputs mixed in ("thru"), before the master inserts.
+    if (anyTrigger && main.getNumChannels() >= 2)
+        for (int ch = 0; ch < 2; ++ch)
+            main.addFrom (ch, 0, thruBuffer, ch, 0, numSamples);
+
     // Master inserts (before the master fader).
     const auto mfx = getFxSettings (masterFxIndex);
-    if ((mfx.eqOn || mfx.compOn) && main.getNumChannels() >= 2)
+    if ((mfx.eqOn || mfx.compOn || mfx.trOn || mfx.satOn) && main.getNumChannels() >= 2)
     {
         const float gr = masterFx.process (main, numSamples, mfx);
         auto& grm = gainReduction[(size_t) masterFxIndex];
@@ -829,6 +941,14 @@ void GCODrumsProcessor::mixToOutputs (juce::AudioBuffer<float>& buffer, int numS
     const float mg = mv <= -60.0f ? 0.0f : juce::Decibels::decibelsToGain (mv);
     main.applyGainRamp (0, numSamples, lastMasterGain, mg);
     lastMasterGain = mg;
+
+    // Master limiter (last). Its lookahead is reported as latency while it is on.
+    if (limOn->load() > 0.5f && main.getNumChannels() >= 2)
+    {
+        const float gr = limiter.process (main, numSamples, limGain->load(), limCeil->load(), limRelease->load());
+        if (gr > limiterGr.load())
+            limiterGr.store (gr);
+    }
 
     const float mpeak = main.getNumChannels() > 0 ? main.getMagnitude (0, numSamples) : 0.0f;
     if (mpeak > masterMeter.load())
@@ -896,7 +1016,155 @@ sad::FxSettings GCODrumsProcessor::getFxSettings (int ch) const
     s.attackMs  = p.attack->load();
     s.releaseMs = p.release->load();
     s.makeup    = p.makeup->load();
+    s.compType  = juce::jlimit (0, NumCompTypes - 1, (int) p.compType->load());
+    s.trOn      = p.trOn->load() > 0.5f;
+    s.trAttack  = p.trAttack->load();
+    s.trSustain = p.trSustain->load();
+    s.satOn     = p.satOn->load() > 0.5f;
+    s.satType   = juce::jlimit (0, NumSatTypes - 1, (int) p.satType->load());
+    s.satDrive  = p.satDrive->load();
+    s.satMix    = p.satMix->load();
+    s.satOut    = p.satOut->load();
     return s;
+}
+
+//==============================================================================
+juce::String GCODrumsProcessor::tuneParamId (int articulation)
+{
+    return "tune_" + juce::String (articulationPrefix (slotOf (articulation))).toLowerCase();
+}
+
+std::vector<int> GCODrumsProcessor::triggerTargets()
+{
+    std::vector<int> t;
+    for (int a = 0; a < NumArticulations; ++a)
+        if (isSlotLeader (a))
+            t.push_back (a);
+    return t;
+}
+
+bool GCODrumsProcessor::readTriggerInputs (juce::AudioBuffer<float>& buffer, int numSamples)
+{
+    bool any = false;
+    for (int t = 0; t < numTriggerInputs; ++t)
+    {
+        auto& dst = trigInputs[(size_t) t];
+        trigActive[(size_t) t] = false;
+        if (t + 1 > getBusCount (true) || ! getBus (true, t)->isEnabled() || trigParams[(size_t) t].on->load() < 0.5f)
+            continue;
+
+        auto in = getBusBuffer (buffer, true, t);
+        if (in.getNumChannels() == 0)
+            continue;
+        if (dst.getNumSamples() < numSamples)
+            dst.setSize (1, numSamples, false, false, true);
+
+        dst.copyFrom (0, 0, in, 0, 0, numSamples);
+        if (in.getNumChannels() > 1)
+        {
+            dst.addFrom (0, 0, in, 1, 0, numSamples);
+            dst.applyGain (0, 0, numSamples, 0.5f);
+        }
+        trigActive[(size_t) t] = true;
+        any = true;
+    }
+    return any;
+}
+
+void GCODrumsProcessor::detectTriggers (juce::MidiBuffer& midi, int numSamples)
+{
+    if (thruBuffer.getNumSamples() < numSamples)
+        thruBuffer.setSize (2, numSamples, false, false, true);
+    thruBuffer.clear (0, numSamples);
+
+    const auto targets = triggerTargets();
+    const int window = juce::jmax (1, (int) (0.001 * hostSampleRate));   // 1 ms to find the hit's peak
+
+    for (int t = 0; t < numTriggerInputs; ++t)
+    {
+        if (! trigActive[(size_t) t])
+            continue;
+
+        const auto& tp = trigParams[(size_t) t];
+        auto& st = trigState[(size_t) t];
+        const float* x = trigInputs[(size_t) t].getReadPointer (0);
+        const float thr = juce::Decibels::decibelsToGain (tp.thr->load());
+        const float rearm = thr * 0.5f;   // must fall 6 dB below the threshold before the next hit
+        const int retrig = (int) (tp.retrig->load() * 0.001f * (float) hostSampleRate);
+        const float dyn = tp.dyn->load(), thrDb = tp.thr->load();
+        const int note = articulationNote (targets[(size_t) juce::jlimit (0, (int) targets.size() - 1, (int) tp.target->load())]);
+        float meter = 0.0f;
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float a = std::abs (x[i]);
+            meter = juce::jmax (meter, a);
+            if (st.cooldown > 0) --st.cooldown;
+
+            if (st.collecting > 0)
+            {
+                st.peak = juce::jmax (st.peak, a);
+                if (--st.collecting == 0)
+                {
+                    // velocity from how far the peak goes above the threshold
+                    const float over = juce::Decibels::gainToDecibels (st.peak, -100.0f) - thrDb;
+                    const int vel = juce::jlimit (1, 127, juce::roundToInt (10.0f + 117.0f * juce::jlimit (0.0f, 1.0f, over / dyn)));
+                    midi.addEvent (juce::MidiMessage::noteOn (10, note, (juce::uint8) vel), i);
+                    pendingOffs.push_back ({ note, (int) (0.1 * hostSampleRate) + i });
+                    trigHits[(size_t) t].fetch_add (1);
+                }
+            }
+            else if (st.armed && st.cooldown == 0 && a >= thr)
+            {
+                st.collecting = window;
+                st.peak = a;
+                st.armed = false;
+                st.cooldown = retrig;
+            }
+            else if (! st.armed && st.cooldown == 0 && a < rearm)
+            {
+                st.armed = true;
+            }
+        }
+
+        if (meter > trigMeters[(size_t) t].load())
+            trigMeters[(size_t) t].store (meter);
+
+        // thru: the trigger input mixed into the main output
+        const float thruDb = tp.thru->load();
+        if (thruDb > -60.0f)
+        {
+            const float g = juce::Decibels::decibelsToGain (thruDb);
+            thruBuffer.addFrom (0, 0, trigInputs[(size_t) t], 0, 0, numSamples, g);
+            thruBuffer.addFrom (1, 0, trigInputs[(size_t) t], 0, 0, numSamples, g);
+        }
+    }
+}
+
+void GCODrumsProcessor::flushPendingNoteOffs (juce::MidiBuffer& midi, int numSamples)
+{
+    for (size_t i = 0; i < pendingOffs.size();)
+    {
+        auto& p = pendingOffs[i];
+        if (p.samplesLeft < numSamples)
+        {
+            midi.addEvent (juce::MidiMessage::noteOff (10, p.note), juce::jmax (0, p.samplesLeft));
+            pendingOffs[i] = pendingOffs.back();
+            pendingOffs.pop_back();
+        }
+        else
+        {
+            p.samplesLeft -= numSamples;
+            ++i;
+        }
+    }
+}
+
+void GCODrumsProcessor::updateLatency()
+{
+    const int latency = limOn != nullptr && limOn->load() > 0.5f ? limiter.getLatency() : 0;
+    if (latency != getLatencySamples())
+        setLatencySamples (latency);
 }
 
 //==============================================================================

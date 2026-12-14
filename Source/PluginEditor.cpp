@@ -99,6 +99,7 @@ void LevelMeter::paint (juce::Graphics& g)
 Pad::Pad (GCODrumsProcessor& p, std::vector<int> arts, juce::String text, int n, int sel, juce::Colour c)
     : proc (p), articulations (std::move (arts)), label (std::move (text)), note (n), selector (sel), colour (c)
 {
+
     setRepaintsOnMouseActivity (true);
     setTooltip ("Click to play. Click higher for a harder hit.");
 }
@@ -111,11 +112,17 @@ void Pad::paint (juce::Graphics& g)
     g.setColour (isMouseOver() ? colour : colour.withAlpha (0.55f));
     g.drawRoundedRectangle (r, 8.0f, 1.5f);
 
+    double tv = 0.0;
+    if (auto* t = proc.apvts.getRawParameterValue (GCODrumsProcessor::tuneParamId (articulations.front())))
+        tv = t->load();
+
     g.setColour (colours::text);
     g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
     g.drawText (label, r.removeFromTop (r.getHeight() * 0.6f), juce::Justification::centredBottom);
 
     juce::String sub = "GM " + juce::String (note);
+    if (std::abs (tv) > 0.005)
+        sub << "  -  " << (tv > 0.0 ? "+" : "") << juce::String (tv, 1) << " st";
     if (selector >= 0)
         if (auto* v = proc.apvts.getRawParameterValue (sad::selectorId (selector)))
             sub << "  -  " << sad::selectorOptionName (selector, juce::jlimit (0, sad::selectorNumOptions (selector) - 1, (int) v->load()));
@@ -134,6 +141,8 @@ void Pad::flash (float v) { glow = juce::jmax (glow, 0.35f + 0.65f * v); repaint
 
 void Pad::tick()
 {
+    if (auto* t = proc.apvts.getRawParameterValue (GCODrumsProcessor::tuneParamId (articulations.front())))
+        if (std::abs (t->load() - lastTune) > 0.001f) { lastTune = t->load(); repaint(); }
     if (glow > 0.0f)
     {
         glow = juce::jmax (0.0f, glow - 0.08f);
@@ -557,7 +566,18 @@ FxPanel::FxPanel (GCODrumsProcessor& p) : proc (p), curve (p), envView (p)
     closeButton.onClick = [this] { if (onClose) onClose(); };
     addAndMakeVisible (closeButton);
 
-    for (auto* b : { &eqOn, &compOn })
+    for (auto* b : { &page1, &page2, &page3 })
+    {
+        b->setClickingTogglesState (false);
+        b->setColour (juce::TextButton::buttonOnColourId, colours::close.withAlpha (0.35f));
+        addAndMakeVisible (*b);
+    }
+    page1.onClick = [this] { setPage (0); };
+    page2.onClick = [this] { setPage (1); };
+    page3.onClick = [this] { setPage (2); };
+    page3.setTooltip ("Pitch per drum: tunes all the mics of the drum together (close mics, overheads, rooms)");
+
+    for (auto* b : { &eqOn, &compOn, &satOn, &trOn, &limOn, &envOn })
     {
         b->setClickingTogglesState (true);
         b->setColour (juce::TextButton::buttonOnColourId, colours::close.withAlpha (0.85f));
@@ -566,8 +586,6 @@ FxPanel::FxPanel (GCODrumsProcessor& p) : proc (p), curve (p), envView (p)
     }
 
     addAndMakeVisible (curve);
-
-    const char* compNames[] = { "THRESHOLD", "RATIO", "ATTACK", "RELEASE", "MAKEUP" };
 
     auto setupKnob = [this] (FxKnob& k, const char* name)
     {
@@ -607,13 +625,30 @@ FxPanel::FxPanel (GCODrumsProcessor& p) : proc (p), curve (p), envView (p)
         for (auto* k : { &band.freq, &band.gain, &band.q })
             k->slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 62, 16);
     }
-    for (size_t i = 0; i < compKnobs.size(); ++i) setupKnob (compKnobs[i], compNames[i]);
 
-    envOn.setClickingTogglesState (true);
-    envOn.setColour (juce::TextButton::buttonOnColourId, colours::close.withAlpha (0.85f));
-    envOn.setTooltip ("Turn on / bypass");
+    const char* compNames[] = { "THRESHOLD", "RATIO", "ATTACK", "RELEASE", "MAKEUP" };
+    for (size_t i = 0; i < compKnobs.size(); ++i) setupKnob (compKnobs[i], compNames[i]);
+    for (int t = 0; t < sad::NumCompTypes; ++t)
+        compType.addItem (sad::compTypeName (t), t + 1);
+    compType.setTooltip ("Compressor type");
+    addAndMakeVisible (compType);
+
+    for (int t = 0; t < sad::NumSatTypes; ++t)
+        satType.addItem (sad::satTypeName (t), t + 1);
+    satType.setTooltip ("Drive type");
+    addAndMakeVisible (satType);
+    const char* satNames[] = { "DRIVE", "MIX", "OUTPUT" };
+    for (size_t i = 0; i < satKnobs.size(); ++i) setupKnob (satKnobs[i], satNames[i]);
+    const char* trNames[] = { "ATTACK", "SUSTAIN" };
+    for (size_t i = 0; i < trKnobs.size(); ++i)
+    {
+        setupKnob (trKnobs[i], trNames[i]);
+        GcoLookAndFeel::makeBipolar (trKnobs[i].slider);
+    }
+    const char* limNames[] = { "GAIN", "CEILING", "RELEASE" };
+    for (size_t i = 0; i < limKnobs.size(); ++i) setupKnob (limKnobs[i], limNames[i]);
+
     envOn.onClick = [this] { envView.repaint(); };
-    addAndMakeVisible (envOn);
     addAndMakeVisible (envView);
     const char* envNames[] = { "ATTACK", "DECAY", "SUSTAIN", "RELEASE" };
     for (size_t i = 0; i < envKnobs.size(); ++i)
@@ -624,6 +659,43 @@ FxPanel::FxPanel (GCODrumsProcessor& p) : proc (p), curve (p), envView (p)
 
     eqOn.onClick = [this] { curve.repaint(); };
     setChannel (0);
+}
+
+void FxPanel::setPage (int p)
+{
+    page = p;
+    updateVisibility();
+    resized();
+    repaint();
+}
+
+void FxPanel::updateVisibility()
+{
+    const bool p1 = page == 0, p2 = page == 1, p3 = page == 2;
+    page1.setToggleState (p1, juce::dontSendNotification);
+    page2.setToggleState (p2, juce::dontSendNotification);
+    page3.setToggleState (p3, juce::dontSendNotification);
+    for (auto* k : pitchKnobs) { k->slider.setVisible (p3); k->caption.setVisible (p3); }
+
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &eqOn, &compOn, &curve, &compType })
+        c->setVisible (p1);
+    for (auto& band : bands)
+        for (juce::Component* c : std::initializer_list<juce::Component*> { &band.caption, &band.type, &band.freq.slider, &band.freq.caption,
+                                                                             &band.gain.slider, &band.gain.caption, &band.q.slider, &band.q.caption })
+            c->setVisible (p1);
+    for (auto& k : compKnobs) { k.slider.setVisible (p1); k.caption.setVisible (p1); }
+
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &satOn, &satType, &trOn })
+        c->setVisible (p2);
+    for (auto& k : satKnobs) { k.slider.setVisible (p2); k.caption.setVisible (p2); }
+    for (auto& k : trKnobs)  { k.slider.setVisible (p2); k.caption.setVisible (p2); }
+
+    limOn.setVisible (p2 && isMasterTarget);
+    for (auto& k : limKnobs) { k.slider.setVisible (p2 && isMasterTarget); k.caption.setVisible (p2 && isMasterTarget); }
+
+    envOn.setVisible (p2 && hasEnv);
+    envView.setVisible (p2 && hasEnv);
+    for (auto& k : envKnobs) { k.slider.setVisible (p2 && hasEnv); k.caption.setVisible (p2 && hasEnv); }
 }
 
 void FxPanel::setChannel (int c)
@@ -638,80 +710,114 @@ void FxPanel::setChannel (int c)
     const juce::String id   = isMaster ? juce::String ("master") : isBus ? juce::String (sad::groupBusId (bus))   : juce::String (sad::channelId (c));
     const juce::String name = isMaster ? juce::String ("Master") : isBus ? juce::String (sad::groupBusName (bus)) : juce::String (sad::channelName (c));
     hasEnv = ! isMaster && ! isBus;   // the envelope shapes samples, so only mic channels have it
-    title.setText (name + (hasEnv ? "  -  EQ / COMPRESSOR / ENVELOPE" : "  -  EQ / COMPRESSOR"), juce::dontSendNotification);
-
-    envOnAtt.reset();
-    for (auto& k : envKnobs)
-        k.attachment.reset();
-    if (hasEnv)
-    {
-        envOnAtt = std::make_unique<APVTS::ButtonAttachment> (proc.apvts, id + "_env_on", envOn);
-        const char* envIds[] = { "_env_a", "_env_d", "_env_s", "_env_r" };
-        for (size_t i = 0; i < envKnobs.size(); ++i)
-        {
-            envKnobs[i].attachment = std::make_unique<APVTS::SliderAttachment> (proc.apvts, id + envIds[i], envKnobs[i].slider);
-            if (auto* param = dynamic_cast<juce::RangedAudioParameter*> (proc.apvts.getParameter (id + envIds[i])))
-                envKnobs[i].slider.setDoubleClickReturnValue (true, param->convertFrom0to1 (param->getDefaultValue()));
-        }
-        envView.setChannel (c);
-    }
-    envOn.setVisible (hasEnv);
-    envView.setVisible (hasEnv);
-    for (auto& k : envKnobs)
-    {
-        k.slider.setVisible (hasEnv);
-        k.caption.setVisible (hasEnv);
-    }
-    resized();
-    repaint();
+    isMasterTarget = isMaster;
+    title.setText (name, juce::dontSendNotification);
+    page2.setButtonText (hasEnv ? "DRIVE / TRANSIENT / ENV" : isMaster ? "DRIVE / TRANSIENT / LIMITER" : "DRIVE / TRANSIENT");
 
     auto& state = proc.apvts;
-    eqOnAtt.reset();
-    compOnAtt.reset();
-    eqOnAtt   = std::make_unique<APVTS::ButtonAttachment> (state, id + "_eq_on", eqOn);
-    compOnAtt = std::make_unique<APVTS::ButtonAttachment> (state, id + "_comp_on", compOn);
+    auto attachSlider = [&] (FxKnob& k, const juce::String& pid)
+    {
+        k.attachment.reset();
+        k.attachment = std::make_unique<APVTS::SliderAttachment> (state, pid, k.slider);
+        if (auto* param = dynamic_cast<juce::RangedAudioParameter*> (state.getParameter (pid)))
+            k.slider.setDoubleClickReturnValue (true, param->convertFrom0to1 (param->getDefaultValue()));
+    };
+    auto attachButton = [&] (std::unique_ptr<APVTS::ButtonAttachment>& att, juce::Button& b, const juce::String& pid)
+    {
+        att.reset();
+        att = std::make_unique<APVTS::ButtonAttachment> (state, pid, b);
+    };
+    auto attachCombo = [&] (std::unique_ptr<APVTS::ComboBoxAttachment>& att, juce::ComboBox& box, const juce::String& pid)
+    {
+        att.reset();
+        att = std::make_unique<APVTS::ComboBoxAttachment> (state, pid, box);
+    };
 
-    const char* compIds[] = { "_thr", "_ratio", "_att", "_rel", "_makeup" };
+    attachButton (eqOnAtt, eqOn, id + "_eq_on");
+    attachButton (compOnAtt, compOn, id + "_comp_on");
+    attachCombo (compTypeAtt, compType, id + "_comp_type");
     for (size_t b = 0; b < bands.size(); ++b)
     {
         auto& band = bands[b];
         const juce::String bid = id + "_b" + juce::String ((int) b + 1);
-        band.typeAtt.reset();
-        band.freq.attachment.reset();
-        band.gain.attachment.reset();
-        band.q.attachment.reset();
-        band.typeAtt = std::make_unique<APVTS::ComboBoxAttachment> (state, bid + "_type", band.type);
-        band.freq.attachment = std::make_unique<APVTS::SliderAttachment> (state, bid + "_freq", band.freq.slider);
-        band.gain.attachment = std::make_unique<APVTS::SliderAttachment> (state, bid + "_gain", band.gain.slider);
-        band.q.attachment    = std::make_unique<APVTS::SliderAttachment> (state, bid + "_q",    band.q.slider);
+        attachCombo (band.typeAtt, band.type, bid + "_type");
+        attachSlider (band.freq, bid + "_freq");
+        attachSlider (band.gain, bid + "_gain");
+        attachSlider (band.q, bid + "_q");
     }
-    for (size_t i = 0; i < compKnobs.size(); ++i)
+    const char* compIds[] = { "_thr", "_ratio", "_att", "_rel", "_makeup" };
+    for (size_t i = 0; i < compKnobs.size(); ++i) attachSlider (compKnobs[i], id + compIds[i]);
+
+    attachButton (satOnAtt, satOn, id + "_sat_on");
+    attachCombo (satTypeAtt, satType, id + "_sat_type");
+    const char* satIds[] = { "_sat_drive", "_sat_mix", "_sat_out" };
+    for (size_t i = 0; i < satKnobs.size(); ++i) attachSlider (satKnobs[i], id + satIds[i]);
+    attachButton (trOnAtt, trOn, id + "_tr_on");
+    attachSlider (trKnobs[0], id + "_tr_att");
+    attachSlider (trKnobs[1], id + "_tr_sus");
+
+    limOnAtt.reset();
+    for (auto& k : limKnobs) k.attachment.reset();
+    if (isMaster)
     {
-        compKnobs[i].attachment.reset();
-        compKnobs[i].attachment = std::make_unique<APVTS::SliderAttachment> (state, id + compIds[i], compKnobs[i].slider);
+        attachButton (limOnAtt, limOn, "master_lim_on");
+        attachSlider (limKnobs[0], "master_lim_gain");
+        attachSlider (limKnobs[1], "master_lim_ceil");
+        attachSlider (limKnobs[2], "master_lim_rel");
     }
 
-    // Double-click resets to the parameter's default.
-    auto setDefault = [&] (FxKnob& k, const char* suffix)
+    envOnAtt.reset();
+    for (auto& k : envKnobs) k.attachment.reset();
+    if (hasEnv)
     {
-        if (auto* param = dynamic_cast<juce::RangedAudioParameter*> (state.getParameter (id + suffix)))
-            k.slider.setDoubleClickReturnValue (true, param->convertFrom0to1 (param->getDefaultValue()));
-    };
-    for (size_t b = 0; b < bands.size(); ++b)
-    {
-        const juce::String bid = "_b" + juce::String ((int) b + 1);
-        setDefault (bands[b].freq, (bid + "_freq").toRawUTF8());
-        setDefault (bands[b].gain, (bid + "_gain").toRawUTF8());
-        setDefault (bands[b].q,    (bid + "_q").toRawUTF8());
+        attachButton (envOnAtt, envOn, id + "_env_on");
+        const char* envIds[] = { "_env_a", "_env_d", "_env_s", "_env_r" };
+        for (size_t i = 0; i < envKnobs.size(); ++i) attachSlider (envKnobs[i], id + envIds[i]);
+        envView.setChannel (c);
     }
-    for (size_t i = 0; i < compKnobs.size(); ++i) setDefault (compKnobs[i], compIds[i]);
+
+    // PITCH page: the drums recorded on this channel (all of them for shared mics and the master)
+    pitchKnobs.clear();
+    for (int a = 0; a < sad::NumArticulations; ++a)
+    {
+        if (! sad::isSlotLeader (a))
+            continue;
+        bool uses = isMaster;
+        if (isBus)
+            for (int ch = 0; ch < sad::NumChannels && ! uses; ++ch)
+                uses = sad::groupBusForChannel (ch) == bus && sad::drumUsesChannel (a, ch);
+        if (! isMaster && ! isBus)
+            for (int other = 0; other < sad::NumArticulations && ! uses; ++other)
+                uses = sad::slotOf (other) == a && sad::drumUsesChannel (other, c);
+        if (! uses)
+            continue;
+
+        auto* k = pitchKnobs.add (new FxKnob());
+        k->slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        k->slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 72, 16);
+        k->slider.setColour (juce::Slider::rotarySliderFillColourId, colours::close);
+        k->slider.setColour (juce::Slider::thumbColourId, colours::close);
+        k->slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+        GcoLookAndFeel::makeBipolar (k->slider);
+        addChildComponent (k->slider);
+        k->caption.setText (sad::slotName (a), juce::dontSendNotification);
+        k->caption.setJustificationType (juce::Justification::centred);
+        k->caption.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+        k->caption.setColour (juce::Label::textColourId, colours::dim);
+        addChildComponent (k->caption);
+        attachSlider (*k, GCODrumsProcessor::tuneParamId (a));
+    }
 
     curve.setTarget (c, id);
     if (isVisible())
         proc.setAnalyzerTarget (c);
-    grBar = grHold = 0.0f;
-    grHoldFrames = 0;
+    grBar = grHold = limGrBar = limGrHold = 0.0f;
+    grHoldFrames = limGrHoldFrames = 0;
     proc.takeGainReduction (c);
+
+    updateVisibility();
+    resized();
+    repaint();
     startTimerHz (30);
 }
 
@@ -725,13 +831,26 @@ void FxPanel::visibilityChanged()
     proc.setAnalyzerTarget (isVisible() ? channel : -1);
 }
 
+static void heldMeter (float in, float& bar, float& hold, int& frames)
+{
+    // Bar: jumps up, falls slowly (~8 dB/s). Number: the last peak, held for a second.
+    bar = in > bar ? in : juce::jmax (0.0f, bar - 0.27f);
+    if (in >= hold || --frames <= 0)
+        if (in > 0.05f || frames <= -30)
+        {
+            hold = in;
+            frames = 30;
+        }
+}
+
 void FxPanel::timerCallback()
 {
     if (! isVisible() || channel < 0)
         return;
 
     curve.updateAnalyzer();
-    curve.repaint();
+    if (page == 0)
+        curve.repaint();
 
     for (auto& band : bands)
     {
@@ -744,18 +863,44 @@ void FxPanel::timerCallback()
         }
     }
 
-    // Bar: jumps up, falls slowly (~8 dB/s). Number: the last peak, held for a second.
-    const float gr = proc.takeGainReduction (channel);
-    grBar = gr > grBar ? gr : juce::jmax (0.0f, grBar - 0.27f);
-    if (gr >= grHold || --grHoldFrames <= 0)
-    {
-        if (gr > 0.05f || grHoldFrames <= -30)
+    // Knobs that the selected compressor type does not use are dimmed.
+    const int type = juce::jmax (0, compType.getSelectedId() - 1);
+    const bool uses[] = { true, sad::compTypeUsesRatio (type), sad::compTypeUsesAttack (type), sad::compTypeUsesRelease (type), true };
+    for (size_t i = 0; i < compKnobs.size(); ++i)
+        if (compKnobs[i].slider.isEnabled() != uses[i])
         {
-            grHold = gr;
-            grHoldFrames = 30;
+            compKnobs[i].slider.setEnabled (uses[i]);
+            compKnobs[i].slider.setAlpha (uses[i] ? 1.0f : 0.35f);
+            compKnobs[i].caption.setAlpha (uses[i] ? 1.0f : 0.35f);
         }
+
+    heldMeter (proc.takeGainReduction (channel), grBar, grHold, grHoldFrames);
+    if (isMasterTarget)
+        heldMeter (proc.takeLimiterGr(), limGrBar, limGrHold, limGrHoldFrames);
+
+    if (page == 0)
+        repaint (grArea.expanded (20, 20));   // includes the value above and the label below
+    else if (isMasterTarget)
+        repaint (limGrArea.expanded (20, 20));
+}
+
+static void drawGrMeter (juce::Graphics& g, juce::Rectangle<int> area, float bar, float hold)
+{
+    auto m = area.toFloat();
+    g.setColour (juce::Colours::black.withAlpha (0.6f));
+    g.fillRoundedRectangle (m, 2.0f);
+    g.setColour (juce::Colour (0xffe0453a).withAlpha (0.9f));
+    g.fillRect (m.withHeight (m.getHeight() * juce::jlimit (0.0f, 1.0f, bar / 24.0f)).reduced (1.0f, 0.0f));
+    g.setColour (colours::dim);
+    g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+    g.drawText ("GR", m.withY (m.getBottom() + 2.0f).withHeight (12.0f).expanded (8.0f, 0.0f), juce::Justification::centred);
+    if (hold > 0.05f)
+    {
+        g.setColour (juce::Colours::white.withAlpha (0.8f));
+        g.fillRect (m.getX() + 1.0f, m.getY() + m.getHeight() * juce::jlimit (0.0f, 1.0f, hold / 24.0f) - 1.0f, m.getWidth() - 2.0f, 2.0f);
     }
-    repaint (grArea.expanded (20, 20));   // includes the value above and the label below
+    g.setColour (hold > 0.05f ? juce::Colour (0xffe0453a).brighter (0.3f) : colours::dim);
+    g.drawText ((hold > 0.05f ? "-" : "") + juce::String (hold, 1), m.withY (m.getY() - 14.0f).withHeight (12.0f).expanded (16.0f, 0.0f), juce::Justification::centred);
 }
 
 void FxPanel::paint (juce::Graphics& g)
@@ -767,28 +912,27 @@ void FxPanel::paint (juce::Graphics& g)
     g.drawRoundedRectangle (r.reduced (0.5f), 8.0f, 1.2f);
 
     g.setColour (colours::panelEdge);
-    g.fillRect (compArea.getX() - 14, compArea.getY(), 1, compArea.getHeight());
-    if (hasEnv)
-        g.fillRect (envArea.getX() - 14, envArea.getY(), 1, envArea.getHeight());
-
-    // Gain reduction meter (0..24 dB, top down)
-    auto m = grArea.toFloat();
-    g.setColour (juce::Colours::black.withAlpha (0.6f));
-    g.fillRoundedRectangle (m, 2.0f);
-    const float h = m.getHeight() * juce::jlimit (0.0f, 1.0f, grBar / 24.0f);
-    g.setColour (juce::Colour (0xffe0453a).withAlpha (0.9f));
-    g.fillRect (m.withHeight (h).reduced (1.0f, 0.0f));
-    g.setColour (colours::dim);
-    g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
-    g.drawText ("GR", m.withY (m.getBottom() + 2.0f).withHeight (12.0f).expanded (8.0f, 0.0f), juce::Justification::centred);
-    // Peak-hold tick on the bar
-    if (grHold > 0.05f)
+    if (page == 2)
     {
-        g.setColour (juce::Colours::white.withAlpha (0.8f));
-        g.fillRect (m.getX() + 1.0f, m.getY() + m.getHeight() * juce::jlimit (0.0f, 1.0f, grHold / 24.0f) - 1.0f, m.getWidth() - 2.0f, 2.0f);
+        g.setColour (colours::dim);
+        g.setFont (juce::FontOptions (12.0f));
+        g.drawText ("Pitch per drum: it tunes every mic of the drum together (close mics, overheads and rooms), so they stay in phase.",
+                    pitchArea.removeFromTop (24), juce::Justification::centredLeft);
     }
-    g.setColour (grHold > 0.05f ? juce::Colour (0xffe0453a).brighter (0.3f) : colours::dim);
-    g.drawText ((grHold > 0.05f ? "-" : "") + juce::String (grHold, 1), m.withY (m.getY() - 14.0f).withHeight (12.0f).expanded (16.0f, 0.0f), juce::Justification::centred);
+    else if (page == 0)
+    {
+        g.fillRect (compArea.getX() - 14, compArea.getY(), 1, compArea.getHeight());
+        drawGrMeter (g, grArea, grBar, grHold);
+    }
+    else
+    {
+        g.fillRect (trArea.getX() - 14, trArea.getY(), 1, trArea.getHeight());
+        const auto third = hasEnv ? envArea : limArea;
+        if (! third.isEmpty())
+            g.fillRect (third.getX() - 14, third.getY(), 1, third.getHeight());
+        if (isMasterTarget)
+            drawGrMeter (g, limGrArea, limGrBar, limGrHold);
+    }
 }
 
 void FxPanel::resized()
@@ -796,72 +940,297 @@ void FxPanel::resized()
     auto r = getLocalBounds().reduced (14, 10);
     auto top = r.removeFromTop (28);
     closeButton.setBounds (top.removeFromRight (70).reduced (0, 2));
+    top.removeFromRight (16);
+    page3.setBounds (top.removeFromRight (80).reduced (0, 2));
+    top.removeFromRight (6);
+    page2.setBounds (top.removeFromRight (230).reduced (0, 2));
+    top.removeFromRight (6);
+    page1.setBounds (top.removeFromRight (120).reduced (0, 2));
     title.setBounds (top);
     r.removeFromTop (6);
 
-    const int total = r.getWidth();
-    eqArea = r.removeFromLeft (juce::roundToInt (total * (hasEnv ? 0.55f : 0.64f)));
-    r.removeFromLeft (28);
-    compArea = hasEnv ? r.removeFromLeft (juce::roundToInt (total * 0.24f)) : r;
-    if (hasEnv)
-        r.removeFromLeft (28);
-    envArea = hasEnv ? r : juce::Rectangle<int>();
-
-    const int knobW = 84, rowH = (eqArea.getHeight() - 28) / 2;
+    const int knobW = 84, rowH = (r.getHeight() - 28) / 2;
     auto placeKnob = [&] (FxKnob& k, juce::Rectangle<int> cell)
     {
         k.caption.setBounds (cell.removeFromTop (14));
         k.slider.setBounds (cell);
     };
+    auto row = [&] (juce::Rectangle<int> col, int n) { return col.withHeight (rowH).withY (col.getY() + n * rowH).reduced (4, 2); };
 
-    // EQ: toggle + curve on the left, then one column per band (type, freq, gain + q)
-    auto eq = eqArea;
-    auto eqHeader = eq.removeFromTop (28);
-    eqOn.setBounds (eqHeader.removeFromLeft (70).reduced (0, 3));
-    curve.setBounds (eq.removeFromLeft (juce::jmin (340, eq.getWidth() * 2 / 5)).reduced (0, 4));
-    eq.removeFromLeft (12);
-
-    const int bandW = eq.getWidth() / sad::numEqBands;
-    for (int b = 0; b < sad::numEqBands; ++b)
+    const int total = r.getWidth();
+    if (page == 2)
     {
-        auto col = juce::Rectangle<int> (eq.getX() + b * bandW, eq.getY(), bandW, eq.getHeight()).reduced (4, 0);
-        auto& band = bands[(size_t) b];
-        band.caption.setBounds (col.removeFromTop (14));
-        band.type.setBounds (col.removeFromTop (22));
-        col.removeFromTop (4);
-        const int knobH = col.getHeight() / 2;
-        placeKnob (band.freq, col.removeFromTop (knobH).withSizeKeepingCentre (juce::jmin (90, col.getWidth()), knobH));
-        placeKnob (band.gain, col.removeFromLeft (col.getWidth() / 2));
-        placeKnob (band.q, col);
+        pitchArea = r;
+        auto area = r.withTrimmedTop (28);
+        const int n = juce::jmax (1, pitchKnobs.size());
+        const int w = juce::jmin (130, area.getWidth() / n);
+        auto pitchRow = area.withSizeKeepingCentre (w * n, juce::jmin (area.getHeight(), 130));
+        for (auto* k : pitchKnobs)
+            placeKnob (*k, pitchRow.removeFromLeft (w).reduced (8, 0));
+    }
+    else if (page == 0)
+    {
+        eqArea = r.removeFromLeft (juce::roundToInt (total * 0.64f));
+        r.removeFromLeft (28);
+        compArea = r;
+
+        // EQ: toggle + curve on the left, then one column per band (type, freq, gain + q)
+        auto eq = eqArea;
+        auto eqHeader = eq.removeFromTop (28);
+        eqOn.setBounds (eqHeader.removeFromLeft (70).reduced (0, 3));
+        curve.setBounds (eq.removeFromLeft (juce::jmin (340, eq.getWidth() * 2 / 5)).reduced (0, 4));
+        eq.removeFromLeft (12);
+
+        const int bandW = eq.getWidth() / sad::numEqBands;
+        for (int b = 0; b < sad::numEqBands; ++b)
+        {
+            auto col = juce::Rectangle<int> (eq.getX() + b * bandW, eq.getY(), bandW, eq.getHeight()).reduced (4, 0);
+            auto& band = bands[(size_t) b];
+            band.caption.setBounds (col.removeFromTop (14));
+            band.type.setBounds (col.removeFromTop (22));
+            col.removeFromTop (4);
+            const int knobH = col.getHeight() / 2;
+            placeKnob (band.freq, col.removeFromTop (knobH).withSizeKeepingCentre (juce::jmin (90, col.getWidth()), knobH));
+            placeKnob (band.gain, col.removeFromLeft (col.getWidth() / 2));
+            placeKnob (band.q, col);
+        }
+
+        // Compressor: toggle + type, knobs (THR RATIO MAKEUP / ATTACK RELEASE), GR meter on the right
+        auto comp = compArea;
+        auto compHeader = comp.removeFromTop (28);
+        compOn.setBounds (compHeader.removeFromLeft (80).reduced (0, 3));
+        compHeader.removeFromLeft (8);
+        compType.setBounds (compHeader.removeFromLeft (130).reduced (0, 3));
+        grArea = comp.removeFromRight (16).withTrimmedTop (18).withTrimmedBottom (18);
+        comp.removeFromRight (14);
+        const int cw = juce::jmin (knobW + 16, comp.getWidth() / 3);
+        auto ccol = [&] (int i) { return juce::Rectangle<int> (comp.getX() + i * cw, comp.getY(), cw, comp.getHeight()); };
+        placeKnob (compKnobs[0], row (ccol (0), 0));   // threshold
+        placeKnob (compKnobs[1], row (ccol (1), 0));   // ratio
+        placeKnob (compKnobs[4], row (ccol (2), 0));   // makeup
+        placeKnob (compKnobs[2], row (ccol (0), 1));   // attack
+        placeKnob (compKnobs[3], row (ccol (1), 1));   // release
+    }
+    else
+    {
+        const bool third = hasEnv || isMasterTarget;
+        satArea = r.removeFromLeft (juce::roundToInt (total * (third ? 0.36f : 0.55f)));
+        r.removeFromLeft (28);
+        trArea = r.removeFromLeft (juce::roundToInt (total * (third ? 0.24f : 0.40f)));
+        r.removeFromLeft (28);
+        envArea = hasEnv ? r : juce::Rectangle<int>();
+        limArea = isMasterTarget ? r : juce::Rectangle<int>();
+
+        // Drive: toggle + type, then DRIVE MIX OUTPUT
+        auto sat = satArea;
+        auto satHeader = sat.removeFromTop (28);
+        satOn.setBounds (satHeader.removeFromLeft (80).reduced (0, 3));
+        satHeader.removeFromLeft (8);
+        satType.setBounds (satHeader.removeFromLeft (140).reduced (0, 3));
+        const int sw = sat.getWidth() / 3;
+        for (int i = 0; i < 3; ++i)
+            placeKnob (satKnobs[(size_t) i], juce::Rectangle<int> (sat.getX() + i * sw, sat.getY(), sw, sat.getHeight())
+                                                 .withSizeKeepingCentre (juce::jmin (sw - 4, 100), juce::jmin (sat.getHeight(), 120)));
+
+        // Transient: toggle, ATTACK SUSTAIN
+        auto tr = trArea;
+        auto trHeader = tr.removeFromTop (28);
+        trOn.setBounds (trHeader.removeFromLeft (110).reduced (0, 3));
+        const int tw = tr.getWidth() / 2;
+        for (int i = 0; i < 2; ++i)
+            placeKnob (trKnobs[(size_t) i], juce::Rectangle<int> (tr.getX() + i * tw, tr.getY(), tw, tr.getHeight())
+                                                .withSizeKeepingCentre (juce::jmin (tw - 4, 100), juce::jmin (tr.getHeight(), 120)));
+
+        if (hasEnv)
+        {
+            auto env = envArea;
+            auto envHeader = env.removeFromTop (28);
+            envOn.setBounds (envHeader.removeFromLeft (70).reduced (0, 3));
+            envView.setBounds (env.removeFromTop (juce::jmin (60, env.getHeight() / 4)).reduced (0, 2));
+            env.removeFromTop (4);
+            const int ew = env.getWidth() / 4, eh = env.getHeight();
+            for (int i = 0; i < 4; ++i)
+                placeKnob (envKnobs[(size_t) i], juce::Rectangle<int> (env.getX() + i * ew, env.getY(), ew, eh).reduced (2, 0)
+                                                     .withSizeKeepingCentre (juce::jmin (ew - 4, 84), juce::jmin (eh, 100)));
+        }
+        if (isMasterTarget)
+        {
+            auto lim = limArea;
+            auto limHeader = lim.removeFromTop (28);
+            limOn.setBounds (limHeader.removeFromLeft (100).reduced (0, 3));
+            limGrArea = lim.removeFromRight (16).withTrimmedTop (18).withTrimmedBottom (18);
+            lim.removeFromRight (14);
+            const int lw = lim.getWidth() / 3;
+            for (int i = 0; i < 3; ++i)
+                placeKnob (limKnobs[(size_t) i], juce::Rectangle<int> (lim.getX() + i * lw, lim.getY(), lw, lim.getHeight())
+                                                     .withSizeKeepingCentre (juce::jmin (lw - 4, 100), juce::jmin (lim.getHeight(), 120)));
+        }
+    }
+}
+
+//==============================================================================
+TriggerPanel::TriggerPanel (GCODrumsProcessor& p) : proc (p)
+{
+    auto& state = proc.apvts;
+    juce::StringArray targets;
+    for (int a : GCODrumsProcessor::triggerTargets())
+        targets.add (juce::String (sad::slotName (a)));
+
+    for (int t = 0; t < sad::numTriggerInputs; ++t)
+    {
+        auto* row = rows.add (new Row());
+        const juce::String id = "trig" + juce::String (t + 1);
+
+        row->on.setClickingTogglesState (true);
+        row->on.setColour (juce::TextButton::buttonOnColourId, colours::close.withAlpha (0.85f));
+        addAndMakeVisible (row->on);
+        row->onAtt = std::make_unique<APVTS::ButtonAttachment> (state, id + "_on", row->on);
+
+        row->name.setText ("IN " + juce::String (t + 1) + "  " + juce::String (sad::triggerInputName (t)).toUpperCase(), juce::dontSendNotification);
+        row->name.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        row->name.setColour (juce::Label::textColourId, colours::text);
+        addAndMakeVisible (row->name);
+
+        row->target.addItemList (targets, 1);
+        row->target.setTooltip ("Drum this input plays");
+        addAndMakeVisible (row->target);
+        row->targetAtt = std::make_unique<APVTS::ComboBoxAttachment> (state, id + "_target", row->target);
+
+        row->threshold.setSliderStyle (juce::Slider::LinearHorizontal);
+        row->threshold.setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 18);
+        row->threshold.setColour (juce::Slider::trackColourId, juce::Colours::transparentBlack);
+        row->threshold.setColour (juce::Slider::backgroundColourId, juce::Colours::transparentBlack);
+        row->threshold.setColour (juce::Slider::thumbColourId, colours::close);
+        row->threshold.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+        row->threshold.setTooltip ("Gate threshold: hits louder than this trigger the drum");
+        addAndMakeVisible (row->threshold);
+        row->thrAtt = std::make_unique<APVTS::SliderAttachment> (state, id + "_thr", row->threshold);
+
+        auto knob = [this] (juce::Slider& s, const char* tip)
+        {
+            s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+            s.setTextBoxStyle (juce::Slider::TextBoxRight, false, 56, 18);
+            s.setColour (juce::Slider::rotarySliderFillColourId, colours::close);
+            s.setColour (juce::Slider::thumbColourId, colours::close);
+            s.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+            s.setTooltip (tip);
+            addAndMakeVisible (s);
+        };
+        knob (row->retrig, "Retrigger: minimum time between two hits");
+        knob (row->dyn, "Dynamics: how many dB above the threshold reach full velocity");
+        knob (row->thru, "Thru: the input audio mixed into the main output");
+        row->retrigAtt = std::make_unique<APVTS::SliderAttachment> (state, id + "_retrig", row->retrig);
+        row->dynAtt    = std::make_unique<APVTS::SliderAttachment> (state, id + "_dyn", row->dyn);
+        row->thruAtt   = std::make_unique<APVTS::SliderAttachment> (state, id + "_thru", row->thru);
+        row->lastHits = proc.getTriggerHits (t);
+    }
+    startTimerHz (30);
+}
+
+TriggerPanel::~TriggerPanel()
+{
+    stopTimer();
+}
+
+void TriggerPanel::timerCallback()
+{
+    if (! isShowing())
+        return;
+    for (int t = 0; t < rows.size(); ++t)
+    {
+        auto* row = rows[t];
+        const float db = juce::Decibels::gainToDecibels (proc.takeTriggerMeter (t), -100.0f);
+        row->level = db > row->level ? db : juce::jmax (-100.0f, row->level - 1.5f);
+        const int hits = proc.getTriggerHits (t);
+        if (hits != row->lastHits) { row->lastHits = hits; row->led = 1.0f; }
+        else row->led = juce::jmax (0.0f, row->led - 0.1f);
+    }
+    repaint();
+}
+
+void TriggerPanel::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat();
+    g.setColour (colours::panel);
+    g.fillRoundedRectangle (r, 6.0f);
+
+    g.setColour (colours::dim);
+    g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+    auto hdr = headerArea;
+    const int cols[] = { 60, 170, 170 };
+    hdr.removeFromLeft (cols[0]);
+    g.drawText ("INPUT", hdr.removeFromLeft (cols[1]), juce::Justification::centredLeft);
+    g.drawText ("DRUM", hdr.removeFromLeft (cols[2]), juce::Justification::centredLeft);
+    auto knobsHdr = hdr.removeFromRight (3 * 100 + 40);
+    knobsHdr.removeFromRight (40);
+    g.drawText ("THRU", knobsHdr.removeFromRight (100), juce::Justification::centred);
+    g.drawText ("DYNAMICS", knobsHdr.removeFromRight (100), juce::Justification::centred);
+    g.drawText ("RETRIGGER", knobsHdr.removeFromRight (100), juce::Justification::centred);
+    g.drawText ("INPUT LEVEL  /  THRESHOLD", hdr, juce::Justification::centredLeft);
+
+    for (int t = 0; t < rows.size(); ++t)
+    {
+        auto* row = rows[t];
+        // level meter under the threshold slider (same -60..0 dB scale)
+        auto m = row->meterArea.toFloat();
+        g.setColour (juce::Colours::black.withAlpha (0.55f));
+        g.fillRoundedRectangle (m, 3.0f);
+        const float x = juce::jmap (juce::jlimit (-60.0f, 0.0f, row->level), -60.0f, 0.0f, 0.0f, m.getWidth());
+        const bool above = row->level >= (float) row->threshold.getValue();
+        g.setColour ((above ? colours::close : colours::shared).withAlpha (0.75f));
+        g.fillRoundedRectangle (m.withWidth (x), 3.0f);
+
+        // hit LED
+        auto led = row->ledArea.toFloat();
+        g.setColour (juce::Colours::black.withAlpha (0.6f));
+        g.fillEllipse (led);
+        g.setColour (colours::close.withAlpha (0.15f + 0.85f * row->led));
+        g.fillEllipse (led.reduced (2.0f));
+
+        if (! proc.isTriggerInputConnected (t))
+        {
+            g.setColour (colours::dim.withAlpha (0.7f));
+            g.setFont (juce::FontOptions (10.0f));
+            g.drawText ("input not connected", row->name.getBounds().translated (0, 16), juce::Justification::centredLeft);
+        }
+        if (t > 0)
+        {
+            g.setColour (colours::panelEdge);
+            g.fillRect (12, row->on.getY() - 8, getWidth() - 24, 1);
+        }
     }
 
-    // Compressor: toggle, knobs (THR RATIO MAKEUP / ATTACK RELEASE), GR meter on the right
-    auto row = [&] (juce::Rectangle<int> col, int n) { return col.withHeight (rowH).withY (col.getY() + n * rowH).reduced (4, 2); };
-    auto comp = compArea;
-    auto compHeader = comp.removeFromTop (28);
-    compOn.setBounds (compHeader.removeFromLeft (80).reduced (0, 3));
-    grArea = comp.removeFromRight (16).withTrimmedTop (18).withTrimmedBottom (18);
-    comp.removeFromRight (14);
-    const int cw = juce::jmin (knobW + 16, comp.getWidth() / 3);
-    auto ccol = [&] (int i) { return juce::Rectangle<int> (comp.getX() + i * cw, comp.getY(), cw, comp.getHeight()); };
-    placeKnob (compKnobs[0], row (ccol (0), 0));   // threshold
-    placeKnob (compKnobs[1], row (ccol (1), 0));   // ratio
-    placeKnob (compKnobs[4], row (ccol (2), 0));   // makeup
-    placeKnob (compKnobs[2], row (ccol (0), 1));   // attack
-    placeKnob (compKnobs[3], row (ccol (1), 1));   // release
+    g.setColour (colours::dim);
+    g.setFont (juce::FontOptions (11.5f));
+    g.drawFittedText ("Route your drum tracks to the plugin's trigger inputs in your DAW (side-chain / extra inputs): input 1 = kick, 2 = snare, "
+                      "then the toms. Each hit above the threshold plays the chosen drum (with all its mics) and is also sent to MIDI out. "
+                      "In Logic, instruments get one side-chain input: it feeds input 1.",
+                      helpArea, juce::Justification::centredLeft, 2);
+}
 
-    // Envelope: toggle, shape, then A D / S R
-    if (hasEnv)
+void TriggerPanel::resized()
+{
+    auto r = getLocalBounds().reduced (14, 10);
+    helpArea = r.removeFromBottom (36);
+    headerArea = r.removeFromTop (20);
+    r.removeFromTop (6);
+    const int rowH = juce::jmin (78, r.getHeight() / juce::jmax (1, rows.size()));
+    for (auto* row : rows)
     {
-        auto env = envArea;
-        auto envHeader = env.removeFromTop (28);
-        envOn.setBounds (envHeader.removeFromLeft (70).reduced (0, 3));
-        envView.setBounds (env.removeFromTop (juce::jmin (60, env.getHeight() / 4)).reduced (0, 2));
-        env.removeFromTop (4);
-        const int ew = env.getWidth() / 4, eh = env.getHeight();
-        for (int i = 0; i < 4; ++i)
-            placeKnob (envKnobs[(size_t) i], juce::Rectangle<int> (env.getX() + i * ew, env.getY(), ew, eh).reduced (2, 0)
-                                                 .withSizeKeepingCentre (juce::jmin (ew - 4, 84), juce::jmin (eh, 100)));
+        auto a = r.removeFromTop (rowH).reduced (0, 6);
+        row->on.setBounds (a.removeFromLeft (50).withSizeKeepingCentre (46, 24));
+        a.removeFromLeft (10);
+        row->name.setBounds (a.removeFromLeft (170).withTrimmedBottom (a.getHeight() / 2 - 2));
+        row->target.setBounds (a.removeFromLeft (160).withSizeKeepingCentre (160, 24));
+        a.removeFromLeft (10);
+        row->ledArea = a.removeFromRight (40).withSizeKeepingCentre (16, 16);
+        row->thru.setBounds (a.removeFromRight (100).withSizeKeepingCentre (100, juce::jmin (44, a.getHeight())));
+        row->dyn.setBounds (a.removeFromRight (100).withSizeKeepingCentre (100, juce::jmin (44, a.getHeight())));
+        row->retrig.setBounds (a.removeFromRight (100).withSizeKeepingCentre (100, juce::jmin (44, a.getHeight())));
+        a.removeFromRight (16);
+        auto thr = a.withSizeKeepingCentre (a.getWidth(), 26);
+        row->threshold.setBounds (thr);
+        row->meterArea = thr.withTrimmedRight (64).reduced (6, 7);   // under the slider track, left of its text box
     }
 }
 
@@ -934,7 +1303,7 @@ void MasterStrip::resized()
 
 //==============================================================================
 GCODrumsPanel::GCODrumsPanel (GCODrumsProcessor& p)
-    : proc (p), master (p.apvts), fxPanel (p)
+    : proc (p), master (p.apvts), fxPanel (p), triggerPanel (p)
 {
     lnf.setColourScheme ({ colours::background, colours::panel, colours::panel,
                            colours::dim, colours::text, colours::close,
@@ -1026,6 +1395,16 @@ GCODrumsPanel::GCODrumsPanel (GCODrumsProcessor& p)
     fxPanel.onClose = [this] { fxPanel.setVisible (false); };
     addChildComponent (fxPanel);
 
+    for (auto* b : { &mixerTab, &triggerTab })
+    {
+        b->setColour (juce::TextButton::buttonOnColourId, colours::close.withAlpha (0.4f));
+        addAndMakeVisible (*b);
+    }
+    mixerTab.onClick   = [this] { showPage (false); };
+    triggerTab.onClick = [this] { showPage (true); };
+    addChildComponent (triggerPanel);
+    showPage (false);
+
     setSize (designWidth, designHeight);
     startTimerHz (30);
 }
@@ -1072,6 +1451,11 @@ void GCODrumsPanel::paint (juce::Graphics& g)
         g.fillRect (lineX, band.getCentreY(), juce::jmax (0, band.getRight() - lineX - 6), 1);
     };
 
+    if (showTrigger)
+    {
+        label (closeArea.getUnion (masterArea), "TRIGGER  -  AUDIO TO DRUMS", colours::close);
+        return;
+    }
     label (closeArea,  "CLOSE MICS", colours::close);
     label (busArea,    "BUSES", colours::bus);
     label (sharedArea, "SHARED  -  OH & ROOMS", colours::shared);
@@ -1085,9 +1469,17 @@ void GCODrumsPanel::resized()
     auto header = r.removeFromTop (46);
     logoArea = header.removeFromLeft (46).withSizeKeepingCentre (46, 46);
     header.removeFromLeft (10);
+    {   // MIXER / TRIGGER, next to the logo
+        auto tabs = header.removeFromLeft (190).withSizeKeepingCentre (190, 28);
+        mixerTab.setBounds (tabs.removeFromLeft (92));
+        tabs.removeFromLeft (6);
+        triggerTab.setBounds (tabs.removeFromLeft (92));
+        header.removeFromLeft (14);
+    }
     auto titleArea = header.removeFromLeft (400);
     title.setBounds (titleArea.removeFromTop (26));
     kit.setBounds (titleArea);
+
     folderButton.setBounds (header.removeFromRight (150).removeFromTop (30).withTrimmedTop (2));
     header.removeFromRight (10);
     status.setBounds (header.removeFromTop (30));
@@ -1144,6 +1536,7 @@ void GCODrumsPanel::resized()
             s->setBounds (a.removeFromLeft (stripW));
     }
     master.setBounds (masterArea.withTrimmedTop (20));
+    triggerPanel.setBounds (closeArea.getUnion (masterArea).withTrimmedTop (20));
 
     // The FX panel opens over the kit photo.
     fxPanel.setBounds (14, title.getBottom() + 26, getWidth() - 28, padsTop - title.getBottom() - 26 - 4);
@@ -1184,6 +1577,18 @@ void GCODrumsPanel::timerCallback()
         status.setText (text, juce::dontSendNotification);
         status.setTooltip (text);
     }
+}
+
+void GCODrumsPanel::showPage (bool trigger)
+{
+    showTrigger = trigger;
+    mixerTab.setToggleState (! trigger, juce::dontSendNotification);
+    triggerTab.setToggleState (trigger, juce::dontSendNotification);
+    for (auto* s : strips) s->setVisible (! trigger);
+    for (auto* s : busStrips) s->setVisible (! trigger);
+    master.setVisible (! trigger);
+    triggerPanel.setVisible (trigger);
+    repaint();
 }
 
 void GCODrumsPanel::toggleFx (int c)

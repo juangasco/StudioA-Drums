@@ -36,6 +36,7 @@ public:
     /** articulations: the drums this pad flashes for (several for a selector slot, e.g. both snares).
         selector: the kit selector this pad plays through, or -1. */
     Pad (GCODrumsProcessor&, std::vector<int> articulations, juce::String label, int note, int selector, juce::Colour);
+
     const std::vector<int>& getArticulations() const { return articulations; }
     int getSelector() const { return selector; }
     void paint (juce::Graphics&) override;
@@ -49,7 +50,39 @@ private:
     const juce::String label;
     const int note, selector;
     const juce::Colour colour;
-    float glow = 0.0f;
+    float glow = 0.0f, lastTune = 0.0f;
+};
+
+/** TRIGGER page: one row per audio input (gate threshold over a level meter, drum, retrigger, dynamics, thru). */
+class TriggerPanel : public juce::Component,
+                     private juce::Timer
+{
+public:
+    explicit TriggerPanel (GCODrumsProcessor&);
+    ~TriggerPanel() override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    void timerCallback() override;
+
+    struct Row
+    {
+        juce::TextButton on { "ON" };
+        juce::Label name;
+        juce::ComboBox target;
+        juce::Slider threshold, retrig, dyn, thru;
+        float level = -100.0f, led = 0.0f;
+        int lastHits = 0;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> onAtt;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> targetAtt;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> thrAtt, retrigAtt, dynAtt, thruAtt;
+        juce::Rectangle<int> meterArea, ledArea;
+    };
+
+    GCODrumsProcessor& proc;
+    juce::OwnedArray<Row> rows;
+    juce::Rectangle<int> headerArea, helpArea;
 };
 
 class ChannelStrip : public juce::Component
@@ -182,6 +215,28 @@ private:
     std::array<BandUi, sad::numEqBands> bands;
     std::array<FxKnob, 5> compKnobs;   // threshold, ratio, attack, release, makeup
 
+    juce::ComboBox compType;
+    std::unique_ptr<APVTS::ComboBoxAttachment> compTypeAtt;
+
+    // Page 2: drive, transient designer, and the envelope (mic channels) or the limiter (master)
+    int page = 0;
+    juce::TextButton page1 { "EQ / COMP" }, page2 { "DRIVE / TRANSIENT" }, page3 { "PITCH" };
+    juce::OwnedArray<FxKnob> pitchKnobs;   // one per drum recorded on this channel
+    juce::Rectangle<int> pitchArea;
+    juce::TextButton satOn { "DRIVE" }, trOn { "TRANSIENT" }, limOn { "LIMITER" };
+    std::unique_ptr<APVTS::ButtonAttachment> satOnAtt, trOnAtt, limOnAtt;
+    juce::ComboBox satType;
+    std::unique_ptr<APVTS::ComboBoxAttachment> satTypeAtt;
+    std::array<FxKnob, 3> satKnobs;    // drive, mix, out
+    std::array<FxKnob, 2> trKnobs;     // attack, sustain
+    std::array<FxKnob, 3> limKnobs;    // gain, ceiling, release
+    juce::Rectangle<int> satArea, trArea, limArea, limGrArea;
+    float limGrBar = 0.0f, limGrHold = 0.0f;
+    int limGrHoldFrames = 0;
+    bool isMasterTarget = false;
+    void setPage (int);
+    void updateVisibility();
+
     juce::TextButton envOn { "ENV" };
     std::unique_ptr<APVTS::ButtonAttachment> envOnAtt;
     EnvView envView;
@@ -253,6 +308,10 @@ private:
     sadui::FxPanel fxPanel;
 
     juce::Rectangle<int> closeArea, busArea, sharedArea, masterArea;
+    juce::TextButton mixerTab { "MIXER" }, triggerTab { "TRIGGER" };
+    sadui::TriggerPanel triggerPanel;
+    bool showTrigger = false;
+    void showPage (bool trigger);
     int padsTop = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (GCODrumsPanel)
