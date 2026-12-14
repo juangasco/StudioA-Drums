@@ -4,6 +4,36 @@ A multi-mic drum sampler (VST3, AU, CLAP and Standalone) by GCO Studios.
 
 Current kit: **SONOR Delite - Studio A**, my own kit recorded at Metropolis Studio A. Future versions will add more sample sets per drum.
 
+## The kit and the mics
+
+Recorded at Metropolis Studios, Studio A.
+
+**Drums**
+
+| Drum | Model | In the plugin |
+|---|---|---|
+| Kick | Sonor Delite 22" | Kick (GM 35/36) |
+| Snare | Sonor Protean 14" x 5.5" | Snare (GM 38/40), Side Stick (GM 37) |
+| Tom | Sonor Delite 10" | Tom 1 (GM 48/50) |
+| Tom | Sonor Delite 12" | Tom 2 (GM 45/47) |
+| Tom | Sonor Delite 14" | Tom 3 (GM 43) |
+| Floor tom | Gretsch Catalina 16" | Tom 4 (GM 41) |
+
+**Microphones**
+
+| Channel | Microphone |
+|---|---|
+| Kick In | Shure Beta 91A |
+| Kick Out | Neumann U 47 fet |
+| Kick Port | AKG D112 |
+| Snare Top | Shure SM57 |
+| Snare Bot | Shure SM57 |
+| Snare Side | Shure SM57 |
+| Tom 1-4 | Sennheiser MD 421 |
+| OH | Neumann TLM 170 |
+| Room | OPA Alice (cardioid) |
+| Room Far | Austrian Audio OC818 (figure-of-eight) |
+
 ## What it does
 
 - **GM note map**: 35/36 kick, 37 side stick, 38/40 snare, 50/48 tom 1, 47/45 tom 2, 43 tom 3, 41 tom 4. Any MIDI channel is accepted.
@@ -21,7 +51,9 @@ All mics of a hit start on the same sample, so the phase between close mics, ove
 
 ## Samples
 
-The samples are not in this repository. Put the sample folders anywhere and point the plugin at them with **Samples folder...**. The default location is:
+The samples are not in this repository: download `GCODrums-StudioA-Samples.zip` from the [Releases](../../releases) page. They are 24-bit / 48 kHz WAV files, normalized per microphone (one gain per mic for the whole library, loudest hit at -1 dBFS), so velocity layers and the balance of each drum in the overheads and rooms are kept.
+
+Unzip it and put the `Samples` folder in the default location, or anywhere else and point the plugin at it with **Samples folder...**. The default location is:
 
 - macOS: `~/Music/GCO Drums/Samples`
 - Windows: `C:\Users\<you>\Music\GCO Drums\Samples`
@@ -52,10 +84,23 @@ JUCE 8.0.9 and clap-juce-extensions are downloaded automatically. Add `-DSAD_COP
 
 ## Installing (macOS)
 
-Copy `GCO Drums - Studio A.vst3` to `~/Library/Audio/Plug-Ins/VST3`, `GCO Drums - Studio A.component` to `~/Library/Audio/Plug-Ins/Components` and `GCO Drums - Studio A.clap` to `~/Library/Audio/Plug-Ins/CLAP`. The builds are not signed or notarized, so macOS may block them the first time. To allow them:
+Download `GCODrums-Mac.zip` from the release, unzip it and copy the plugins to the system plugin folders:
 
 ```
-xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"GCO Drums - Studio A.vst3"
-xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/"GCO Drums - Studio A.component"
-xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/"GCO Drums - Studio A.clap"
+sudo mkdir -p /Library/Audio/Plug-Ins/VST3 /Library/Audio/Plug-Ins/Components /Library/Audio/Plug-Ins/CLAP
+sudo cp -R "VST3/GCO Drums - Studio A.vst3" /Library/Audio/Plug-Ins/VST3/
+sudo cp -R "AU/GCO Drums - Studio A.component" /Library/Audio/Plug-Ins/Components/
+sudo cp -R "CLAP/GCO Drums - Studio A.clap" /Library/Audio/Plug-Ins/CLAP/
 ```
+
+The builds are not signed or notarized, so macOS may block them the first time. To allow them:
+
+```
+sudo xattr -dr com.apple.quarantine "/Library/Audio/Plug-Ins/VST3/GCO Drums - Studio A.vst3"
+sudo xattr -dr com.apple.quarantine "/Library/Audio/Plug-Ins/Components/GCO Drums - Studio A.component"
+sudo xattr -dr com.apple.quarantine "/Library/Audio/Plug-Ins/CLAP/GCO Drums - Studio A.clap"
+```
+
+Then restart your DAW and rescan plugins. On Windows, copy `GCO Drums - Studio A.vst3` to `C:\Program Files\Common Files\VST3` and `GCO Drums - Studio A.clap` to `C:\Program Files\Common Files\CLAP`.
+
+Because the samples are normalized, the plugin is loud: start with the master fader around -12 dB.
