@@ -60,6 +60,7 @@ Use **only one** of the two folders: choose it (not the folder that contains bot
 
 - macOS: `~/Music/GCO Drums/Samples`
 - Windows: `C:\Users\<you>\Music\GCO Drums\Samples`
+- Linux: `~/Music/GCO Drums/Samples`
 
 The plugin scans the folder and its subfolders for files named `PREFIX_MIC_V<layer>_RR<n>.wav`:
 
@@ -78,9 +79,15 @@ The samples are free to use in your music and productions, including commercial 
 
 ## Building
 
-Every push builds the plugin for macOS (VST3, AU, CLAP, Standalone; universal binary) and Windows (VST3, CLAP, Standalone) with GitHub Actions. Download the builds from the run's **Artifacts**. Publishing a GitHub release also attaches `GCODrums-Mac.zip` and `GCODrums-Windows.zip` to it.
+Every push builds the plugin for macOS (VST3, AU, CLAP, Standalone; universal binary), Windows (VST3, CLAP, Standalone) and Linux (VST3, CLAP, Standalone; x86-64) with GitHub Actions. Download the builds from the run's **Artifacts**. Publishing a GitHub release also attaches `GCODrums-Mac.zip`, `GCODrums-Windows.zip` and `GCODrums-Linux.zip` to it.
 
-To build locally you need CMake 3.22+ and Xcode (macOS) or Visual Studio 2022 (Windows):
+To build locally you need CMake 3.22+ and Xcode (macOS), Visual Studio 2022 (Windows) or GCC/Clang (Linux). On Linux, install the development packages first (Debian/Ubuntu):
+
+```
+sudo apt-get install build-essential cmake git libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxcomposite-dev libxext-dev libfreetype6-dev libfontconfig1-dev
+```
+
+Then:
 
 ```
 cmake -B build -DCMAKE_BUILD_TYPE=Release
@@ -109,5 +116,17 @@ sudo xattr -dr com.apple.quarantine "/Library/Audio/Plug-Ins/CLAP/GCO Drums - St
 ```
 
 Then restart your DAW and rescan plugins. On Windows, copy `GCO Drums - Studio A.vst3` to `C:\Program Files\Common Files\VST3` and `GCO Drums - Studio A.clap` to `C:\Program Files\Common Files\CLAP`.
+
+## Installing (Linux)
+
+Download `GCODrums-Linux.zip` from the release, unzip it and copy the plugins to your user plugin folders:
+
+```
+mkdir -p ~/.vst3 ~/.clap
+cp -R "VST3/GCO Drums - Studio A.vst3" ~/.vst3/
+cp -R "CLAP/GCO Drums - Studio A.clap" ~/.clap/
+```
+
+The standalone app is `Standalone/GCO Drums - Studio A` (make it executable with `chmod +x` if needed). Then rescan plugins in your DAW (Reaper, Bitwig, Ardour...).
 
 With the normalized samples the plugin is loud: start with the master fader around -12 dB.

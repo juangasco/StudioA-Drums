@@ -3,6 +3,11 @@ name: Build GCO Drums
 on:
   push:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Also attach the builds to this existing release (e.g. v1.0.0). Leave empty to only build."
+        required: false
+        default: ""
   release:
     types: [published]
 
@@ -24,9 +29,18 @@ jobs:
             name: Windows
           - os: macos-latest
             name: Mac
+          - os: ubuntu-22.04
+            name: Linux
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev \
+            libxcomposite-dev libxext-dev libfreetype6-dev libfontconfig1-dev
 
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
@@ -46,7 +60,7 @@ jobs:
             build/GCODrums_artefacts/Release/Standalone
 
       - name: Package (Windows)
-        if: github.event_name == 'release' && runner.os == 'Windows'
+        if: (github.event_name == 'release' || inputs.release_tag != '') && runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force pkg | Out-Null
@@ -58,15 +72,22 @@ jobs:
           7z a ../GCODrums-Windows.zip *
 
       - name: Package (Mac)
-        if: github.event_name == 'release' && runner.os == 'macOS'
+        if: (github.event_name == 'release' || inputs.release_tag != '') && runner.os == 'macOS'
         run: |
           mkdir pkg
           cp -R build/GCODrums_artefacts/Release/VST3 build/GCODrums_artefacts/Release/CLAP build/GCODrums_artefacts/Release/AU build/GCODrums_artefacts/Release/Standalone pkg/
           cd pkg && zip -ry ../GCODrums-Mac.zip .
 
+      - name: Package (Linux)
+        if: (github.event_name == 'release' || inputs.release_tag != '') && runner.os == 'Linux'
+        run: |
+          mkdir pkg
+          cp -R build/GCODrums_artefacts/Release/VST3 build/GCODrums_artefacts/Release/CLAP build/GCODrums_artefacts/Release/Standalone pkg/
+          cd pkg && zip -ry ../GCODrums-Linux.zip .
+
       - name: Upload to release
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' || inputs.release_tag != ''
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.event.release.tag_name }}" "GCODrums-${{ matrix.name }}.zip" --clobber
+        run: gh release upload "${{ github.event.release.tag_name || inputs.release_tag }}" "GCODrums-${{ matrix.name }}.zip" --clobber
