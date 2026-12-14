@@ -46,17 +46,23 @@ Recorded at Metropolis Studios, Studio A.
 - **Envelope (ADSR) per mic**: in each mic channel's FX panel. Attack fades the hit in, decay falls to the sustain level, and the release starts at the MIDI note-off. Use it to shorten room tails or soften transients.
 - **Separate outputs**: the main stereo out plus one stereo output per mixer channel. Set a channel's output selector to its "Out N" to take it out of the main mix and mix it in your DAW. Enable the extra outputs in the host (for example, the multi-output version in Logic, or the output buses in Reaper/Cubase/Ableton). If an output is not enabled, that channel falls back to Main.
 - **MIDI in and out**: incoming MIDI passes through to the MIDI output, and clicks on the pads are sent out as MIDI on channel 10 (click higher on a pad for a harder hit).
+- **Pitch per drum** (FX panel, **PITCH** tab): tunes a drum up to 12 semitones up or down. All of its mics are tuned together (close mics, overheads and rooms), so they stay in phase. The pad shows the tuning.
+- **Compressor types**: Clean, 1176, LA-2A, dbx 160 and GCO Bus (a model of my Gyraf G-Comp bus compressor). Knobs that a type doesn't use are dimmed.
+- **Transient designer** after the compressor: more or less attack, more or less sustain.
+- **Drive** on every channel: Tape, Tube, Transistor, Hard Clip, Fuzz and Lo-Fi, with drive, mix and output (2x oversampling).
+- **Master limiter**: input gain, ceiling and release, with 1.5 ms lookahead (the latency is reported to the host only while the limiter is on).
+- **Trigger** (the **TRIGGER** tab next to the logo): plays the kit from audio, like a drum replacer. The plugin has 6 trigger inputs (input 1 kick, 2 snare, 3-6 toms); each one has its own drum, a threshold over a level meter, retrigger time, dynamics and a "thru" level to hear the input. Route your drum tracks to the plugin's side-chain / extra inputs and turn the input on. Triggered hits are also sent to the MIDI output. In Logic, instruments only get one side-chain input, so only input 1 is available there.
 
 All mics of a hit start on the same sample, so the phase between close mics, overheads and rooms is the same as in the recording.
 
 ## Samples
 
-The samples are not in this repository: download **`GCO Drums-Studio A-Samples.zip`** from the [Releases](../../releases) page (GitHub may show it as `GCO.Drums-Studio.A-Samples.zip`). They are 24-bit / 48 kHz WAV files. The zip contains two sample sets with the same files:
+The samples are not in this repository. The installers download them for you; for a manual install, get them from the [Releases](../../releases) page. They are 24-bit / 48 kHz WAV files, in two sample sets with the same files:
 
-- **`normalized samples`**: one gain per microphone for the whole library, so the loudest hit of each mic is at -1 dBFS. Velocity layers and the balance of each drum in the overheads and rooms are kept. The plugin is louder with this set: start with the master fader around -12 dB.
-- **`original samples`**: the levels as they were recorded.
+- **Normalized** (`GCO-Drums-Studio-A-Samples-Normalized.zip`): one gain per microphone for the whole library, so the loudest hit of each mic is at -1 dBFS. Velocity layers and the balance of each drum in the overheads and rooms are kept. The plugin is louder with this set: start with the master fader around -12 dB.
+- **Original** (`GCO-Drums-Studio-A-Samples-Original.zip`): the levels as they were recorded.
 
-Use **only one** of the two folders: choose it (not the folder that contains both) with **Samples folder...** in the plugin, or copy its contents to the default location:
+Use **only one** set: choose its folder with **Samples folder...** in the plugin, or unzip it to the default location, where the plugin finds it on its own:
 
 - macOS: `~/Music/GCO Drums/Samples`
 - Windows: `C:\Users\<you>\Music\GCO Drums\Samples`
@@ -79,7 +85,7 @@ The samples are free to use in your music and productions, including commercial 
 
 ## Building
 
-Every push builds the plugin for macOS (VST3, AU, CLAP, Standalone; universal binary), Windows (VST3, CLAP, Standalone) and Linux (VST3, CLAP, Standalone; x86-64) with GitHub Actions. Download the builds from the run's **Artifacts**. Publishing a GitHub release also attaches `GCODrums-Mac.zip`, `GCODrums-Windows.zip` and `GCODrums-Linux.zip` to it.
+Every push builds the plugin for macOS (VST3, AU, CLAP, Standalone; universal binary), Windows (VST3, CLAP, Standalone) and Linux (VST3, CLAP, Standalone; x86-64) with GitHub Actions, together with the installers and the zips. Download them from the run's **Artifacts**. Publishing a GitHub release attaches them to it. The installer settings are in [`installer/config.env`](installer/config.env).
 
 To build locally you need CMake 3.22+ and Xcode (macOS), Visual Studio 2022 (Windows) or GCC/Clang (Linux). On Linux, install the development packages first (Debian/Ubuntu):
 
@@ -96,9 +102,33 @@ cmake --build build --config Release --parallel
 
 JUCE 8.0.9 and clap-juce-extensions are downloaded automatically. Add `-DSAD_COPY_AFTER_BUILD=ON` to copy the plugins to the system plugin folders after building.
 
-## Installing (macOS)
+## Installing
 
-Download `GCODrums-Mac.zip` from the release, unzip it and copy the plugins to the system plugin folders:
+Download from the [Releases](../../releases) page. There are two ways:
+
+### With the installer (recommended)
+
+| System | File |
+|---|---|
+| macOS | `GCO-Drums-Studio-A-Installer-Mac.pkg` |
+| Windows | `GCO-Drums-Studio-A-Installer-Windows.exe` |
+| Linux | `GCO-Drums-Studio-A-Installer-Linux.run` |
+
+The installer puts the plugin formats in the standard folders and downloads the sample set you choose (Normalized by default; you need an internet connection) into `Music/GCO Drums/Samples`, where the plugin finds it. If you already have the samples, untick them.
+
+The installers are not signed, so the system warns you the first time:
+
+- **macOS**: if it says the installer can't be opened, go to **System Settings > Privacy & Security** and click **Open Anyway** (on older macOS, right-click the .pkg and choose **Open**). Choose the formats and the sample set in **Customize**.
+- **Windows**: if SmartScreen says "Windows protected your PC", click **More info > Run anyway**.
+- **Linux**: run it from a terminal: `chmod +x GCO-Drums-Studio-A-Installer-Linux.run && ./GCO-Drums-Studio-A-Installer-Linux.run`. It installs for your user (`~/.vst3`, `~/.clap`, `~/.local/bin`) and asks which samples to download. Add `-- --samples original` (or `normalized`, or `none`) to skip the question.
+
+Then restart your DAW and rescan plugins.
+
+### Manual install (zip)
+
+Download the plugin zip for your system (`GCO-Drums-Studio-A-Mac.zip`, `-Windows.zip` or `-Linux.zip`) and one samples zip (see [Samples](#samples)).
+
+**macOS**: unzip it and copy the plugins to the system plugin folders:
 
 ```
 sudo mkdir -p /Library/Audio/Plug-Ins/VST3 /Library/Audio/Plug-Ins/Components /Library/Audio/Plug-Ins/CLAP
@@ -115,11 +145,9 @@ sudo xattr -dr com.apple.quarantine "/Library/Audio/Plug-Ins/Components/GCO Drum
 sudo xattr -dr com.apple.quarantine "/Library/Audio/Plug-Ins/CLAP/GCO Drums - Studio A.clap"
 ```
 
-Then restart your DAW and rescan plugins. On Windows, copy `GCO Drums - Studio A.vst3` to `C:\Program Files\Common Files\VST3` and `GCO Drums - Studio A.clap` to `C:\Program Files\Common Files\CLAP`.
+**Windows**: copy `GCO Drums - Studio A.vst3` to `C:\Program Files\Common Files\VST3` and `GCO Drums - Studio A.clap` to `C:\Program Files\Common Files\CLAP`.
 
-## Installing (Linux)
-
-Download `GCODrums-Linux.zip` from the release, unzip it and copy the plugins to your user plugin folders:
+**Linux**: unzip it and run `./install.sh` (it does the same as the installer), or copy the plugins yourself:
 
 ```
 mkdir -p ~/.vst3 ~/.clap
@@ -127,6 +155,6 @@ cp -R "VST3/GCO Drums - Studio A.vst3" ~/.vst3/
 cp -R "CLAP/GCO Drums - Studio A.clap" ~/.clap/
 ```
 
-The standalone app is `Standalone/GCO Drums - Studio A` (make it executable with `chmod +x` if needed). Then rescan plugins in your DAW (Reaper, Bitwig, Ardour...).
+The standalone app is `Standalone/GCO Drums - Studio A` (make it executable with `chmod +x` if needed).
 
 With the normalized samples the plugin is loud: start with the master fader around -12 dB.

@@ -59,35 +59,64 @@ jobs:
             build/GCODrums_artefacts/Release/AU
             build/GCODrums_artefacts/Release/Standalone
 
+      - name: Read installer settings
+        shell: bash
+        run: |
+          . installer/config.env
+          VERSION=$(sed -n 's/^project(GCODrums VERSION \([0-9.]*\)).*/\1/p' CMakeLists.txt)
+          {
+            echo "PRODUCT=$PRODUCT"; echo "ASSET_PREFIX=$ASSET_PREFIX"; echo "MUSIC_FOLDER=$MUSIC_FOLDER"
+            echo "REPO=$REPO"; echo "SAMPLES_TAG=$SAMPLES_TAG"; echo "BUNDLE_ID=$BUNDLE_ID"; echo "VERSION=$VERSION"
+          } >> "$GITHUB_ENV"
+
       - name: Package (Windows)
-        if: (github.event_name == 'release' || inputs.release_tag != '') && runner.os == 'Windows'
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force pkg | Out-Null
-          Copy-Item -Recurse build/GCODrums_artefacts/Release/VST3 pkg/VST3
-          Copy-Item -Recurse build/GCODrums_artefacts/Release/CLAP pkg/CLAP
-          Copy-Item -Recurse build/GCODrums_artefacts/Release/Standalone pkg/Standalone
-          Get-ChildItem pkg -Recurse -Include *.lib,*.exp,*.pdb | Remove-Item -Force
-          Set-Location pkg
-          7z a ../GCODrums-Windows.zip *
+          $art = "$PWD\build\GCODrums_artefacts\Release"
+          Get-ChildItem $art -Recurse -Include *.lib,*.exp,*.pdb,*.ilk | Remove-Item -Force
+          New-Item -ItemType Directory -Force pkg, out | Out-Null
+          Copy-Item -Recurse "$art\VST3" pkg\VST3
+          Copy-Item -Recurse "$art\CLAP" pkg\CLAP
+          Copy-Item -Recurse "$art\Standalone" pkg\Standalone
+          Push-Location pkg; 7z a "..\out\$env:ASSET_PREFIX-Windows.zip" * | Out-Null; Pop-Location
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Q "/DProduct=$env:PRODUCT" "/DVersion=$env:VERSION" "/DAssetPrefix=$env:ASSET_PREFIX" `
+            "/DMusicFolder=$env:MUSIC_FOLDER" "/DRepo=$env:REPO" "/DSamplesTag=$env:SAMPLES_TAG" `
+            "/DBundleId=$env:BUNDLE_ID" "/DArtDir=$art" "/DOutDir=$PWD\out" installer\windows\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Package (Mac)
-        if: (github.event_name == 'release' || inputs.release_tag != '') && runner.os == 'macOS'
+        if: runner.os == 'macOS'
         run: |
-          mkdir pkg
-          cp -R build/GCODrums_artefacts/Release/VST3 build/GCODrums_artefacts/Release/CLAP build/GCODrums_artefacts/Release/AU build/GCODrums_artefacts/Release/Standalone pkg/
-          cd pkg && zip -ry ../GCODrums-Mac.zip .
+          art=build/GCODrums_artefacts/Release
+          mkdir -p pkg out
+          cp -R $art/VST3 $art/CLAP $art/AU $art/Standalone pkg/
+          (cd pkg && zip -qry "../out/$ASSET_PREFIX-Mac.zip" .)
+          installer/mac/build_pkg.sh "$art" "$VERSION" "out/$ASSET_PREFIX-Installer-Mac.pkg"
 
       - name: Package (Linux)
-        if: (github.event_name == 'release' || inputs.release_tag != '') && runner.os == 'Linux'
+        if: runner.os == 'Linux'
         run: |
-          mkdir pkg
-          cp -R build/GCODrums_artefacts/Release/VST3 build/GCODrums_artefacts/Release/CLAP build/GCODrums_artefacts/Release/Standalone pkg/
-          cd pkg && zip -ry ../GCODrums-Linux.zip .
+          sudo apt-get install -y makeself
+          art=build/GCODrums_artefacts/Release
+          mkdir -p pkg out
+          cp -R $art/VST3 $art/CLAP $art/Standalone pkg/
+          cp installer/linux/install.sh installer/config.env pkg/
+          (cd pkg && zip -qry "../out/$ASSET_PREFIX-Linux.zip" .)
+          makeself --quiet pkg "out/$ASSET_PREFIX-Installer-Linux.run" "$PRODUCT $VERSION" ./install.sh
+
+      - name: Upload installers and zips
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ASSET_PREFIX }}-${{ matrix.name }}-packages
+          retention-days: 14
+          path: out/*
 
       - name: Upload to release
         if: github.event_name == 'release' || inputs.release_tag != ''
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.event.release.tag_name || inputs.release_tag }}" "GCODrums-${{ matrix.name }}.zip" --clobber
+        run: gh release upload "${{ github.event.release.tag_name || inputs.release_tag }}" out/* --clobber

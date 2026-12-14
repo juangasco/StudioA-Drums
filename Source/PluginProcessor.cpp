@@ -386,7 +386,9 @@ GCODrumsProcessor::GCODrumsProcessor()
     uiScale.store ((float) globalSettings->getDoubleValue ("uiScale", 0.7));
 
     const auto saved = globalSettings->getValue ("samplesPath");
-    setSamplesFolder (saved.isNotEmpty() ? juce::File (saved) : defaultSamplesFolder());
+    // a saved folder that no longer exists falls back to the default (where the installer puts the samples)
+    const juce::File savedFolder (saved.isNotEmpty() ? juce::File (saved) : juce::File());
+    setSamplesFolder (savedFolder.isDirectory() ? savedFolder : defaultSamplesFolder());
 
     startTimer (250);
 }
