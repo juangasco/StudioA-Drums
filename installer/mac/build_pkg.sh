@@ -20,10 +20,14 @@ component () {  # id source-bundle install-location [scripts-dir]
     pkgbuild --analyze --root "$root" "$WORK/$id.plist" >/dev/null
     /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "$WORK/$id.plist" 2>/dev/null || true
     /usr/libexec/PlistBuddy -c "Set :0:BundleOverwriteAction upgrade" "$WORK/$id.plist" 2>/dev/null || true
-    local extra=()
-    if [ -n "$scripts" ]; then extra=(--scripts "$scripts"); fi
-    pkgbuild --root "$root" --component-plist "$WORK/$id.plist" --install-location "$loc" \
-        --identifier "$BUNDLE_ID.pkg.$id" --version "$VERSION" "${extra[@]}" "$WORK/pkgs/$id.pkg"
+    # (no empty arrays: macOS bash 3.2 treats them as unbound with set -u)
+    if [ -n "$scripts" ]; then
+        pkgbuild --root "$root" --component-plist "$WORK/$id.plist" --install-location "$loc" \
+            --identifier "$BUNDLE_ID.pkg.$id" --version "$VERSION" --scripts "$scripts" "$WORK/pkgs/$id.pkg"
+    else
+        pkgbuild --root "$root" --component-plist "$WORK/$id.plist" --install-location "$loc" \
+            --identifier "$BUNDLE_ID.pkg.$id" --version "$VERSION" "$WORK/pkgs/$id.pkg"
+    fi
 }
 
 # AU: refresh the Audio Unit cache after installing
