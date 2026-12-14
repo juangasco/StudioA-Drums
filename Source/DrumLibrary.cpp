@@ -103,6 +103,10 @@ std::unique_ptr<Library> Library::load (const juce::File& root, const std::atomi
         entries.push_back ({ art, ch, std::stoi (m[3].str()) - 1, std::stoi (m[4].str()) - 1, file });
     }
 
+    // The same sample found twice usually means a folder holding both sample sets was chosen.
+    const juce::String duplicateWarning ("Some samples are duplicated: choose only one sample set folder "
+                                         "(for example \"normalized samples\" or \"original samples\")");
+
     // Build the layer / round-robin grid.
     for (const auto& e : entries)
     {
@@ -133,6 +137,8 @@ std::unique_ptr<Library> Library::load (const juce::File& root, const std::atomi
         reader->read (buffer.get(), 0, len, 0, true, numCh > 1);
 
         auto& hit = lib->articulations[(size_t) e.art].layers[(size_t) e.layer].roundRobins[(size_t) e.rr];
+        if (hit.mics[(size_t) e.ch] != nullptr && ! lib->warnings.contains (duplicateWarning))
+            lib->warnings.insert (0, duplicateWarning);
         hit.length = juce::jmax (hit.length, len);
         hit.sampleRate = reader->sampleRate;
         hit.mics[(size_t) e.ch] = std::move (buffer);

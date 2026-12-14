@@ -51,9 +51,12 @@ All mics of a hit start on the same sample, so the phase between close mics, ove
 
 ## Samples
 
-The samples are not in this repository: download `GCODrums-StudioA-Samples.zip` from the [Releases](../../releases) page. They are 24-bit / 48 kHz WAV files, normalized per microphone (one gain per mic for the whole library, loudest hit at -1 dBFS), so velocity layers and the balance of each drum in the overheads and rooms are kept.
+The samples are not in this repository: download **`GCO Drums-Studio A-Samples.zip`** from the [Releases](../../releases) page (GitHub may show it as `GCO.Drums-Studio.A-Samples.zip`). They are 24-bit / 48 kHz WAV files. The zip contains two sample sets with the same files:
 
-Unzip it and put the `Samples` folder in the default location, or anywhere else and point the plugin at it with **Samples folder...**. The default location is:
+- **`normalized samples`**: one gain per microphone for the whole library, so the loudest hit of each mic is at -1 dBFS. Velocity layers and the balance of each drum in the overheads and rooms are kept. The plugin is louder with this set: start with the master fader around -12 dB.
+- **`original samples`**: the levels as they were recorded.
+
+Use **only one** of the two folders: choose it (not the folder that contains both) with **Samples folder...** in the plugin, or copy its contents to the default location:
 
 - macOS: `~/Music/GCO Drums/Samples`
 - Windows: `C:\Users\<you>\Music\GCO Drums\Samples`
@@ -107,4 +110,4 @@ sudo xattr -dr com.apple.quarantine "/Library/Audio/Plug-Ins/CLAP/GCO Drums - St
 
 Then restart your DAW and rescan plugins. On Windows, copy `GCO Drums - Studio A.vst3` to `C:\Program Files\Common Files\VST3` and `GCO Drums - Studio A.clap` to `C:\Program Files\Common Files\CLAP`.
 
-Because the samples are normalized, the plugin is loud: start with the master fader around -12 dB.
+With the normalized samples the plugin is loud: start with the master fader around -12 dB.
