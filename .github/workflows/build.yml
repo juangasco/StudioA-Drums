@@ -2,6 +2,7 @@ name: Build GCO Drums
 
 on:
   push:
+    branches: ['**']   # tags are built by the release event
   workflow_dispatch:
     inputs:
       release_tag:
@@ -16,7 +17,7 @@ permissions:
 
 # A newer push cancels builds that are still running for older commits.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -84,7 +85,7 @@ jobs:
           for set in "Normalized Samples" "Original Samples"; do
             [ -d "samples/$set" ] || { echo "The release needs $ASSET_PREFIX-Samples-Normalized.zip and -Original.zip"; exit 1; }
           done
-          echo "SAMPLES_DIR=$PWD/samples" >> "$GITHUB_ENV"
+          echo "SAMPLES_DIR=samples" >> "$GITHUB_ENV"   # relative: the same path for bash and PowerShell
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
