@@ -1,25 +1,9 @@
-#include <mutex>
 #include "DrumLibrary.h"
 #include <map>
 #include <regex>
 
 namespace sad
 {
-
-static std::mutex channelFoldersLock;
-static std::array<juce::File, NumChannels> channelFolders;
-
-void setChannelSampleFolders (const std::array<juce::File, NumChannels>& folders)
-{
-    const std::lock_guard<std::mutex> l (channelFoldersLock);
-    channelFolders = folders;
-}
-
-std::array<juce::File, NumChannels> getChannelSampleFolders()
-{
-    const std::lock_guard<std::mutex> l (channelFoldersLock);
-    return channelFolders;
-}
 
 int channelForMic (const juce::String& mic)
 {
@@ -61,7 +45,22 @@ juce::String Library::summary() const
     return juce::String (numFiles) + " samples, " + juce::String (drums) + " drums";
 }
 
-std::unique_ptr<Library> Library::load (const juce::File& root, const std::atomic<bool>& shouldCancel)
+/** Linear-phase-ish resampling (Lagrange) of a whole buffer, used for override files only. */
+static std::unique_ptr<juce::AudioBuffer<float>> resampled (const juce::AudioBuffer<float>& in, double fromRate, double toRate)
+{
+    const double ratio = fromRate / toRate;
+    const int outLen = juce::jmax (1, (int) std::ceil (in.getNumSamples() / ratio));
+    auto out = std::make_unique<juce::AudioBuffer<float>> (in.getNumChannels(), outLen);
+    for (int ch = 0; ch < in.getNumChannels(); ++ch)
+    {
+        juce::LagrangeInterpolator interp;
+        interp.process (ratio, in.getReadPointer (ch), out->getWritePointer (ch), outLen, in.getNumSamples(), 0);
+    }
+    return out;
+}
+
+std::unique_ptr<Library> Library::load (const juce::File& root, const std::vector<SampleOverride>& overrides,
+                                        const std::atomic<bool>& shouldCancel)
 {
     auto lib = std::make_unique<Library>();
 
@@ -80,8 +79,7 @@ std::unique_ptr<Library> Library::load (const juce::File& root, const std::atomi
         prefixes += (a > 0 ? "|" : "") + std::string (articulationPrefix (a));
     const std::regex pattern ("^(" + prefixes + ")_(.+)_V([0-9]+)_RR([0-9]+)$", std::regex::icase);
 
-    const auto channelOverride = getChannelSampleFolders();
-    struct Entry { int art, ch, layer, rr; juce::File file; };
+    struct Entry { int art, ch, layer, rr; juce::File file; bool isOverride = false; };
     std::vector<Entry> entries;
 
     for (const auto& f : juce::RangedDirectoryIterator (root, true, "*.wav;*.aif;*.aiff;*.flac", juce::File::findFiles))
@@ -107,31 +105,34 @@ std::unique_ptr<Library> Library::load (const juce::File& root, const std::atomi
             lib->warnings.add ("Unknown mic in " + file.getFileName());
             continue;
         }
-        if (channelOverride[(size_t) ch].isDirectory())
-            continue;   // this channel uses other samples (below)
-
         entries.push_back ({ art, ch, std::stoi (m[3].str()) - 1, std::stoi (m[4].str()) - 1, file });
     }
 
-    // Other samples for a channel (right-click on the channel): same naming, any mic token
-    for (int oc = 0; oc < NumChannels; ++oc)
+    // The library's grid, before the overrides (shown on the SAMPLES page)
+    for (const auto& e : entries)
     {
-        if (! channelOverride[(size_t) oc].isDirectory())
+        if (e.layer < 0 || e.rr < 0)
             continue;
-        for (const auto& f : juce::RangedDirectoryIterator (channelOverride[(size_t) oc], true, "*.wav;*.aif;*.aiff;*.flac", juce::File::findFiles))
+        auto& g = lib->grid[(size_t) e.art];
+        if ((int) g.size() <= e.layer) g.resize ((size_t) e.layer + 1, 0);
+        g[(size_t) e.layer] = juce::jmax (g[(size_t) e.layer], e.rr + 1);
+    }
+
+    // Overrides (SAMPLES page): any file, in place of the library sample of that cell
+    for (const auto& o : overrides)
+    {
+        if (o.articulation < 0 || o.articulation >= NumArticulations || o.channel < 0 || o.channel >= NumChannels
+            || o.layer < 0 || o.roundRobin < 0)
+            continue;
+        if (! o.file.existsAsFile())
         {
-            if (shouldCancel.load())
-                return nullptr;
-            const auto file = f.getFile();
-            const auto name = file.getFileNameWithoutExtension().toStdString();
-            std::smatch m;
-            if (! std::regex_match (name, m, pattern))
-                continue;
-            const juce::String prefix = juce::String (m[1].str()).toUpperCase();
-            for (int a = 0; a < NumArticulations; ++a)
-                if (prefix == articulationPrefix (a))
-                    entries.push_back ({ a, oc, std::stoi (m[3].str()) - 1, std::stoi (m[4].str()) - 1, file });
+            lib->warnings.add ("Sample not found: " + o.file.getFullPathName());
+            continue;
         }
+        entries.erase (std::remove_if (entries.begin(), entries.end(), [&] (const Entry& e)
+                       { return ! e.isOverride && e.art == o.articulation && e.ch == o.channel && e.layer == o.layer && e.rr == o.roundRobin; }),
+                       entries.end());
+        entries.push_back ({ o.articulation, o.channel, o.layer, o.roundRobin, o.file, true });
     }
 
     // The same sample found twice usually means a folder holding both sample sets was chosen.
@@ -168,14 +169,26 @@ std::unique_ptr<Library> Library::load (const juce::File& root, const std::atomi
         reader->read (buffer.get(), 0, len, 0, true, numCh > 1);
 
         auto& hit = lib->articulations[(size_t) e.art].layers[(size_t) e.layer].roundRobins[(size_t) e.rr];
-        if (hit.mics[(size_t) e.ch] != nullptr && ! lib->warnings.contains (duplicateWarning))
-            lib->warnings.insert (0, duplicateWarning);
-        hit.length = juce::jmax (hit.length, len);
-        hit.sampleRate = reader->sampleRate;
+        if (e.isOverride)
+        {
+            // all the mics of a hit play at one rate: an override takes the rate of the library's mics
+            if (hit.length > 0 && std::abs (reader->sampleRate - hit.sampleRate) > 0.5)
+                buffer = resampled (*buffer, reader->sampleRate, hit.sampleRate);
+            else if (hit.length == 0)
+                hit.sampleRate = reader->sampleRate;
+        }
+        else
+        {
+            if (hit.mics[(size_t) e.ch] != nullptr && ! lib->warnings.contains (duplicateWarning))
+                lib->warnings.insert (0, duplicateWarning);
+            hit.sampleRate = reader->sampleRate;
+        }
+        hit.length = juce::jmax (hit.length, buffer->getNumSamples());
+        const int bufLen = buffer->getNumSamples();
         hit.mics[(size_t) e.ch] = std::move (buffer);
 
         lib->numFiles++;
-        lib->numBytes += (juce::int64) numCh * len * (juce::int64) sizeof (float);
+        lib->numBytes += (juce::int64) numCh * bufLen * (juce::int64) sizeof (float);
     }
 
     // Drop holes (missing layers / round robins) so playback never hits an empty slot.

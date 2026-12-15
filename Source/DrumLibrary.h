@@ -28,9 +28,13 @@ inline int groupBusForChannel (int c)
 /** Maps the mic token of a sample file name (e.g. "SN_TOP") to a mixer channel, or -1. */
 int channelForMic (const juce::String& micToken);
 
-/** Folders with other samples for some channels (empty File = the library's). Read by Library::load. */
-void setChannelSampleFolders (const std::array<juce::File, NumChannels>& folders);
-std::array<juce::File, NumChannels> getChannelSampleFolders();
+/** One cell of the SAMPLES page: the file that replaces the library sample of one channel,
+    for one drum, velocity layer and round robin (all 0-based, as in the file names minus one). */
+struct SampleOverride
+{
+    int articulation = 0, channel = 0, layer = 0, roundRobin = 0;
+    juce::File file;
+};
 
 //==============================================================================
 /** One recorded hit: the same stroke captured by every mic, all starting on the same sample. */
@@ -61,11 +65,16 @@ public:
     juce::int64 numBytes = 0;
     juce::StringArray warnings;
 
+    /** Round robins of each velocity layer found in the library files (before the overrides). */
+    std::array<std::vector<int>, NumArticulations> grid;
+
     juce::String summary() const;
 
     /** Scans a folder (recursively) for files named PREFIX_MIC_V<n>_RR<m>.wav
-        and loads them into memory. Safe to call on a background thread. */
-    static std::unique_ptr<Library> load (const juce::File& root, const std::atomic<bool>& shouldCancel);
+        and loads them into memory, then puts the overrides in their cells (resampled to the
+        library's sample rate). Safe to call on a background thread. */
+    static std::unique_ptr<Library> load (const juce::File& root, const std::vector<SampleOverride>& overrides,
+                                          const std::atomic<bool>& shouldCancel);
 };
 
 //==============================================================================

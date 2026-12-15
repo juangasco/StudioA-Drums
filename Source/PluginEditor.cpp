@@ -160,7 +160,6 @@ ChannelStrip::ChannelStrip (APVTS& state, const juce::String& id, const juce::St
     name.setFont (juce::FontOptions (13.0f, juce::Font::bold));
     name.setColour (juce::Label::textColourId, colours::text);
     addAndMakeVisible (name);
-    name.setInterceptsMouseClicks (false, false);   // right-click on the name opens the samples menu
 
     output.addItemList (outputs, 1);
     output.setTooltip ("Output: the main mix (or the drum's bus), or a direct output");
@@ -206,7 +205,8 @@ ChannelStrip::ChannelStrip (APVTS& state, const juce::String& id, const juce::St
     eqOnParam   = state.getRawParameterValue (id + "_eq_on");
     compOnParam = state.getRawParameterValue (id + "_comp_on");
     envOnParam  = state.getRawParameterValue (id + "_env_on");   // null for buses
-    fxButton.setTooltip ("Open this channel's EQ, compressor and envelope");
+    fxButton.setTooltip (envOnParam != nullptr ? "Open this channel's EQ, compressor, envelope, tune and samples"
+                                               : "Open this bus's EQ and compressor");
     fxButton.setColour (juce::TextButton::buttonOnColourId, colour.withAlpha (0.85f));
     fxButton.onClick = [this] { if (onFx) onFx (channel); };
     addAndMakeVisible (fxButton);
@@ -223,12 +223,6 @@ void ChannelStrip::refreshFx (bool panelOpenHere)
         fxButton.setColour (juce::TextButton::textColourOffId, text);
         fxButton.setColour (juce::TextButton::buttonColourId, active ? colour.withAlpha (0.22f) : juce::Colour (0xff2a2e34));
     }
-}
-
-void ChannelStrip::mouseDown (const juce::MouseEvent& e)
-{
-    if (e.mods.isPopupMenu() && onSamplesMenu)
-        onSamplesMenu();
 }
 
 void ChannelStrip::paint (juce::Graphics& g)
@@ -564,7 +558,7 @@ void EnvView::paint (juce::Graphics& g)
 }
 
 //==============================================================================
-FxPanel::FxPanel (GCODrumsProcessor& p) : proc (p), curve (p), envView (p)
+FxPanel::FxPanel (GCODrumsProcessor& p) : proc (p), curve (p), samplesPage (p), envView (p)
 {
     title.setFont (juce::FontOptions (16.0f, juce::Font::bold));
     title.setColour (juce::Label::textColourId, colours::text);
@@ -573,7 +567,7 @@ FxPanel::FxPanel (GCODrumsProcessor& p) : proc (p), curve (p), envView (p)
     closeButton.onClick = [this] { if (onClose) onClose(); };
     addAndMakeVisible (closeButton);
 
-    for (auto* b : { &page1, &page2, &page3 })
+    for (auto* b : { &page1, &page2, &page3, &page4 })
     {
         b->setClickingTogglesState (false);
         b->setColour (juce::TextButton::buttonOnColourId, colours::close.withAlpha (0.35f));
@@ -583,6 +577,9 @@ FxPanel::FxPanel (GCODrumsProcessor& p) : proc (p), curve (p), envView (p)
     page2.onClick = [this] { setPage (1); };
     page3.onClick = [this] { setPage (2); };
     page3.setTooltip ("Tune of this channel (+/-12 semitones)");
+    page4.onClick = [this] { setPage (3); };
+    page4.setTooltip ("Other samples for this channel: any file per velocity layer and round robin");
+    addChildComponent (samplesPage);
 
     for (auto* b : { &eqOn, &compOn, &satOn, &trOn, &limOn, &envOn })
     {
@@ -678,10 +675,13 @@ void FxPanel::setPage (int p)
 
 void FxPanel::updateVisibility()
 {
-    const bool p1 = page == 0, p2 = page == 1, p3 = page == 2;
+    const bool p1 = page == 0, p2 = page == 1, p3 = page == 2, p4 = page == 3;
     page1.setToggleState (p1, juce::dontSendNotification);
     page2.setToggleState (p2, juce::dontSendNotification);
     page3.setToggleState (p3, juce::dontSendNotification);
+    page4.setToggleState (p4, juce::dontSendNotification);
+    page4.setVisible (hasEnv);   // mic channels only
+    samplesPage.setVisible (p4);
     for (auto* k : pitchKnobs) { k->slider.setVisible (p3); k->caption.setVisible (p3); }
 
     for (juce::Component* c : std::initializer_list<juce::Component*> { &eqOn, &compOn, &curve, &compType })
@@ -720,6 +720,10 @@ void FxPanel::setChannel (int c)
     isMasterTarget = isMaster;
     title.setText (name, juce::dontSendNotification);
     page2.setButtonText (hasEnv ? "DRIVE / TRANSIENT / ENV" : isMaster ? "DRIVE / TRANSIENT / LIMITER" : "DRIVE / TRANSIENT");
+    if (! hasEnv && page == 3)
+        page = 0;   // buses and the master have no samples
+    if (hasEnv)
+        samplesPage.setChannel (c);
 
     auto& state = proc.apvts;
     auto attachSlider = [&] (FxKnob& k, const juce::String& pid)
@@ -907,7 +911,10 @@ void FxPanel::paint (juce::Graphics& g)
     g.drawRoundedRectangle (r.reduced (0.5f), 8.0f, 1.2f);
 
     g.setColour (colours::panelEdge);
-    if (page == 2)
+    if (page == 3)
+    {
+    }
+    else if (page == 2)
     {
         g.setColour (colours::dim);
         g.setFont (juce::FontOptions (12.0f));
@@ -936,6 +943,11 @@ void FxPanel::resized()
     auto top = r.removeFromTop (28);
     closeButton.setBounds (top.removeFromRight (70).reduced (0, 2));
     top.removeFromRight (16);
+    if (page4.isVisible())
+    {
+        page4.setBounds (top.removeFromRight (90).reduced (0, 2));
+        top.removeFromRight (6);
+    }
     page3.setBounds (top.removeFromRight (80).reduced (0, 2));
     top.removeFromRight (6);
     page2.setBounds (top.removeFromRight (230).reduced (0, 2));
@@ -953,7 +965,11 @@ void FxPanel::resized()
     auto row = [&] (juce::Rectangle<int> col, int n) { return col.withHeight (rowH).withY (col.getY() + n * rowH).reduced (4, 2); };
 
     const int total = r.getWidth();
-    if (page == 2)
+    if (page == 3)
+    {
+        samplesPage.setBounds (r);
+    }
+    else if (page == 2)
     {
         pitchArea = r;
         auto area = r.withTrimmedTop (28);
@@ -1064,6 +1080,338 @@ void FxPanel::resized()
 }
 
 //==============================================================================
+SamplesPage::SamplesPage (GCODrumsProcessor& p) : proc (p)
+{
+    body.setTooltip ("Drum whose samples this channel plays");
+    body.onChange = [this] { refresh(); };
+    addAndMakeVisible (body);
+
+    resetDrum.setTooltip ("Put the library samples back in every cell of this drum");
+    resetDrum.onClick = [this]
+    {
+        if (channel >= 0 && currentDrum() >= 0)
+            proc.clearCellSamples (channel, currentDrum());
+    };
+    addAndMakeVisible (resetDrum);
+}
+
+SamplesPage::~SamplesPage()
+{
+    stopTimer();
+}
+
+void SamplesPage::setChannel (int c)
+{
+    const int previousDrum = currentDrum();
+    channel = c;
+    drums.clear();
+    body.clear (juce::dontSendNotification);
+    for (int a = 0; a < sad::NumArticulations; ++a)
+        if (sad::drumUsesChannel (a, c))
+        {
+            drums.push_back (a);
+            body.addItem (juce::String (sad::articulationName (a)), (int) drums.size());
+        }
+    // keep the same drum when it is also on this channel
+    int id = 1;
+    for (size_t i = 0; i < drums.size(); ++i)
+        if (drums[i] == previousDrum)
+            id = (int) i + 1;
+    body.setSelectedId (id, juce::dontSendNotification);
+    selectedIndex = id - 1;
+    lastRevision = -1;
+    refresh();
+    startTimerHz (4);
+}
+
+int SamplesPage::currentDrum() const
+{
+    const int i = selectedIndex;
+    return i >= 0 && i < (int) drums.size() ? drums[(size_t) i] : -1;
+}
+
+void SamplesPage::timerCallback()
+{
+    if (! isShowing())
+        return;
+    // sample loads and preset/session changes (they can replace the cells)
+    const int rev = proc.getSamplesRevision();
+    juce::String key;
+    for (const auto& o : proc.getSampleOverrides())
+        if (o.channel == channel)
+            key << o.articulation << ':' << o.layer << ':' << o.roundRobin << '=' << o.file.getFullPathName() << ';';
+    if (rev != lastRevision || key != lastKey)
+    {
+        lastRevision = rev;
+        lastKey = key;
+        refresh();
+    }
+}
+
+void SamplesPage::refresh()
+{
+    const int selected = body.getSelectedId();
+    if (selected > 0)
+        selectedIndex = selected - 1;
+    const int art = selectedIndex >= 0 && selectedIndex < (int) drums.size() ? drums[(size_t) selectedIndex] : -1;
+    grid = art >= 0 ? proc.getLibraryGrid (art) : std::vector<int>();
+
+    // drums with replaced samples get a dot in the selector
+    for (size_t i = 0; i < drums.size(); ++i)
+    {
+        bool any = false;
+        for (const auto& o : proc.getSampleOverrides())
+            any = any || (o.channel == channel && o.articulation == drums[i]);
+        body.changeItemText ((int) i + 1, juce::String (sad::articulationName (drums[i])) + (any ? juce::String::fromUTF8 ("  \xe2\x97\x8f") : juce::String()));
+    }
+    // a ComboBox reports its selection only while the shown text matches the item's text
+    body.setSelectedId (selectedIndex + 1, juce::dontSendNotification);
+
+    layoutCells();
+    repaint();
+}
+
+void SamplesPage::layoutCells()
+{
+    cells.clear();
+    const int art = currentDrum();
+    const int numLayers = (int) grid.size();
+    if (art < 0 || numLayers == 0 || gridArea.isEmpty())
+        return;
+
+    const int labelW = 120;
+    const int rowH = juce::jmin (34, gridArea.getHeight() / numLayers);
+    const int colW = (gridArea.getWidth() - labelW) / numColumns;
+    for (int l = 0; l < numLayers; ++l)
+        for (int rr = 0; rr < numColumns; ++rr)
+        {
+            Cell cell;
+            cell.layer = l;
+            cell.rr = rr;
+            cell.available = rr < grid[(size_t) l];   // only where the library has that hit (its other mics)
+            cell.area = juce::Rectangle<int> (gridArea.getX() + labelW + rr * colW, gridArea.getY() + l * rowH, colW, rowH).reduced (3, 2);
+            cell.file = cell.available ? proc.getCellSample (channel, art, l, rr) : juce::File();
+            cell.clearArea = cell.file != juce::File() ? cell.area.withLeft (cell.area.getRight() - cell.area.getHeight()).reduced (5)
+                                                       : juce::Rectangle<int>();
+            cells.push_back (cell);
+        }
+}
+
+int SamplesPage::cellAt (juce::Point<int> p) const
+{
+    for (size_t i = 0; i < cells.size(); ++i)
+        if (cells[i].available && cells[i].area.contains (p))
+            return (int) i;
+    return -1;
+}
+
+bool SamplesPage::isAudioFile (const juce::String& path)
+{
+    return juce::File (path).hasFileExtension ("wav;aif;aiff;flac");
+}
+
+void SamplesPage::paint (juce::Graphics& g)
+{
+    const int art = currentDrum();
+    g.setFont (juce::FontOptions (12.0f));
+    g.setColour (colours::dim);
+    g.drawText ("Any audio file per cell: click to choose one or drop it on the cell. X puts the library sample back. "
+                "Saved with the session and in presets.", helpArea, juce::Justification::centredLeft);
+
+    if (art < 0)
+        return;
+    if (grid.empty())
+    {
+        g.drawText ("Load the samples folder first: the grid shows the velocity layers and round robins of the library.",
+                    gridArea.withHeight (30), juce::Justification::centredLeft);
+        return;
+    }
+
+    // column titles
+    g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+    for (int rr = 0; rr < numColumns && rr < (int) cells.size(); ++rr)
+        g.drawText ("RR" + juce::String (rr + 1), cells[(size_t) rr].area.withY (headerArea.getY()).withHeight (headerArea.getHeight()),
+                    juce::Justification::centred);
+    g.drawText ("VELOCITY", headerArea.withWidth (110), juce::Justification::centredLeft);
+
+    const int numLayers = (int) grid.size();
+    for (const auto& cell : cells)
+    {
+        if (cell.rr == 0)
+        {
+            const int lo = cell.layer == 0 ? 1 : sad::layerUpperLimit (cell.layer - 1, numLayers) + 1;
+            const int hi = sad::layerUpperLimit (cell.layer, numLayers);
+            auto label = juce::Rectangle<int> (gridArea.getX(), cell.area.getY(), 116, cell.area.getHeight());
+            g.setColour (colours::close);
+            g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+            g.drawText ("V" + juce::String (cell.layer + 1), label.removeFromLeft (34), juce::Justification::centredLeft);
+            g.setColour (colours::dim);
+            g.setFont (juce::FontOptions (11.0f));
+            g.drawText (juce::String (lo) + "-" + juce::String (hi), label, juce::Justification::centredLeft);
+        }
+
+        const int index = (int) (&cell - cells.data());
+        auto r = cell.area.toFloat();
+        const bool replaced = cell.file != juce::File();
+        if (! cell.available)
+        {
+            g.setColour (juce::Colours::black.withAlpha (0.25f));
+            g.fillRoundedRectangle (r, 4.0f);
+            g.setColour (colours::dim.withAlpha (0.4f));
+            g.setFont (juce::FontOptions (11.0f));
+            g.drawText ("-", cell.area, juce::Justification::centred);
+            continue;
+        }
+
+        const bool hot = index == hover || index == dropTarget;
+        g.setColour (replaced ? colours::close.withAlpha (hot ? 0.35f : 0.22f) : juce::Colour (hot ? 0xff30353c : 0xff22262b));
+        g.fillRoundedRectangle (r, 4.0f);
+        g.setColour (index == dropTarget ? colours::close : replaced ? colours::close.withAlpha (0.7f) : colours::panelEdge);
+        g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, index == dropTarget ? 2.0f : 1.0f);
+
+        auto textArea = cell.area.reduced (8, 0);
+        if (replaced)
+        {
+            textArea.setRight (cell.clearArea.getX() - 4);
+            const bool missing = ! cell.file.existsAsFile();
+            g.setColour (missing ? juce::Colour (0xffe0453a) : colours::text);
+            g.setFont (juce::FontOptions (12.0f));
+            g.drawText ((missing ? "missing: " : "") + cell.file.getFileName(), textArea, juce::Justification::centredLeft, true);
+
+            // X: back to the library sample
+            auto x = cell.clearArea.toFloat();
+            g.setColour (juce::Colours::black.withAlpha (0.35f));
+            g.fillRoundedRectangle (x, 3.0f);
+            g.setColour (colours::text);
+            const auto c = x.reduced (x.getWidth() * 0.28f);
+            g.drawLine (c.getX(), c.getY(), c.getRight(), c.getBottom(), 1.6f);
+            g.drawLine (c.getRight(), c.getY(), c.getX(), c.getBottom(), 1.6f);
+        }
+        else
+        {
+            g.setColour (colours::dim);
+            g.setFont (juce::FontOptions (12.0f));
+            g.drawText ("Original", textArea, juce::Justification::centredLeft);
+        }
+    }
+}
+
+void SamplesPage::resized()
+{
+    auto r = getLocalBounds();
+    auto top = r.removeFromTop (28);
+    body.setBounds (top.removeFromLeft (260).reduced (0, 2));
+    top.removeFromLeft (10);
+    resetDrum.setBounds (top.removeFromLeft (140).reduced (0, 2));
+    helpArea = r.removeFromBottom (20);
+    r.removeFromTop (6);
+    headerArea = r.removeFromTop (16);
+    r.removeFromTop (2);
+    gridArea = r.withWidth (juce::jmin (r.getWidth(), 1100));
+    layoutCells();
+}
+
+void SamplesPage::mouseMove (const juce::MouseEvent& e)
+{
+    const int i = cellAt (e.getPosition());
+    if (i != hover)
+    {
+        hover = i;
+        if (i < 0)
+            setTooltip ({});
+        else
+        {
+            const auto& cell = cells[(size_t) i];
+            setTooltip (cell.file != juce::File() ? cell.file.getFullPathName() + "\nX: back to the library sample"
+                                                  : juce::String ("Library sample. Click or drop a file to replace it."));
+        }
+        repaint();
+    }
+}
+
+void SamplesPage::mouseExit (const juce::MouseEvent&)
+{
+    hover = -1;
+    repaint();
+}
+
+void SamplesPage::mouseDown (const juce::MouseEvent& e)
+{
+    const int i = cellAt (e.getPosition());
+    const int art = currentDrum();
+    if (i < 0 || art < 0)
+        return;
+    const auto cell = cells[(size_t) i];
+
+    if (cell.clearArea.contains (e.getPosition()))
+    {
+        proc.setCellSample (channel, art, cell.layer, cell.rr, {});
+        return;
+    }
+
+    const auto start = cell.file != juce::File() ? cell.file : proc.getSamplesFolder();
+    chooser = std::make_unique<juce::FileChooser> ("Sample for " + juce::String (sad::channelName (channel)) + ", "
+                                                       + sad::articulationName (art) + " V" + juce::String (cell.layer + 1)
+                                                       + " RR" + juce::String (cell.rr + 1),
+                                                   start, "*.wav;*.aif;*.aiff;*.flac");
+    const int ch = channel;
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [this, ch, art, cell] (const juce::FileChooser& fc)
+        {
+            const auto f = fc.getResult();
+            if (f.existsAsFile() && ch == channel)
+                proc.setCellSample (ch, art, cell.layer, cell.rr, f);
+        });
+}
+
+bool SamplesPage::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (const auto& f : files)
+        if (isAudioFile (f))
+            return true;
+    return false;
+}
+
+void SamplesPage::fileDragMove (const juce::StringArray&, int x, int y)
+{
+    const int i = cellAt ({ x, y });
+    if (i != dropTarget)
+    {
+        dropTarget = i;
+        repaint();
+    }
+}
+
+void SamplesPage::fileDragExit (const juce::StringArray&)
+{
+    dropTarget = -1;
+    repaint();
+}
+
+void SamplesPage::filesDropped (const juce::StringArray& files, int x, int y)
+{
+    dropTarget = -1;
+    const int first = cellAt ({ x, y });
+    const int art = currentDrum();
+    if (first < 0 || art < 0)
+    {
+        repaint();
+        return;
+    }
+    // several files fill the next cells (along the row, then the next rows)
+    juce::StringArray audio;
+    for (const auto& f : files)
+        if (isAudioFile (f))
+            audio.add (f);
+    audio.sortNatural();
+    std::vector<sad::SampleOverride> list;
+    for (int i = first, n = 0; i < (int) cells.size() && n < audio.size(); ++i)
+        if (cells[(size_t) i].available)
+            list.push_back ({ art, channel, cells[(size_t) i].layer, cells[(size_t) i].rr, juce::File (audio[n++]) });
+    proc.setCellSamples (list);
+}
+
+//==============================================================================
 TriggerPanel::TriggerPanel (GCODrumsProcessor& p) : proc (p)
 {
     auto& state = proc.apvts;
@@ -1097,7 +1445,7 @@ TriggerPanel::TriggerPanel (GCODrumsProcessor& p) : proc (p)
         row->threshold.setColour (juce::Slider::backgroundColourId, juce::Colours::transparentBlack);
         row->threshold.setColour (juce::Slider::thumbColourId, colours::close);
         row->threshold.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-        row->threshold.setTooltip ("Gate threshold: hits louder than this trigger the drum");
+        row->threshold.setTooltip ("Gate open: hits louder than this trigger the drum");
         addAndMakeVisible (row->threshold);
         row->thrAtt = std::make_unique<APVTS::SliderAttachment> (state, id + "_thr", row->threshold);
 
@@ -1114,9 +1462,12 @@ TriggerPanel::TriggerPanel (GCODrumsProcessor& p) : proc (p)
         knob (row->retrig, "Retrigger: minimum time between two hits");
         knob (row->dyn, "Dynamics: how many dB above the threshold reach full velocity");
         knob (row->close, "Gate close: the input must fall below this level before the next hit");
+        knob (row->thru, "Thru: the input mixed into the main output, before the master (-inf = off)");
         row->retrigAtt = std::make_unique<APVTS::SliderAttachment> (state, id + "_retrig", row->retrig);
         row->dynAtt    = std::make_unique<APVTS::SliderAttachment> (state, id + "_dyn", row->dyn);
         row->closeAtt  = std::make_unique<APVTS::SliderAttachment> (state, id + "_close", row->close);
+        row->thruAtt   = std::make_unique<APVTS::SliderAttachment> (state, id + "_thru", row->thru);
+        row->thru.setDoubleClickReturnValue (true, -60.0);
         row->lastHits = proc.getTriggerHits (t);
     }
     startTimerHz (30);
@@ -1151,17 +1502,22 @@ void TriggerPanel::paint (juce::Graphics& g)
 
     g.setColour (colours::dim);
     g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
-    auto hdr = headerArea;
-    const int cols[] = { 60, 170, 170 };
-    hdr.removeFromLeft (cols[0]);
-    g.drawText ("INPUT", hdr.removeFromLeft (cols[1]), juce::Justification::centredLeft);
-    g.drawText ("DRUM", hdr.removeFromLeft (cols[2]), juce::Justification::centredLeft);
-    auto knobsHdr = hdr.removeFromRight (3 * 100 + 40);
-    knobsHdr.removeFromRight (40);
-    g.drawText ("GATE CLOSE", knobsHdr.removeFromRight (100), juce::Justification::centred);
-    g.drawText ("DYNAMICS", knobsHdr.removeFromRight (100), juce::Justification::centred);
-    g.drawText ("RETRIGGER", knobsHdr.removeFromRight (100), juce::Justification::centred);
-    g.drawText ("INPUT LEVEL  /  THRESHOLD", hdr, juce::Justification::centredLeft);
+    if (! rows.isEmpty())
+    {
+        // column titles line up with the controls of the first row
+        const auto* r0 = rows[0];
+        auto col = [&] (const juce::Component& c, const char* text, juce::Justification j)
+        {
+            g.drawText (text, headerArea.withX (c.getX()).withWidth (c.getWidth()), j);
+        };
+        col (r0->name, "INPUT", juce::Justification::centredLeft);
+        col (r0->target, "DRUM", juce::Justification::centredLeft);
+        col (r0->threshold, "INPUT LEVEL  /  GATE OPEN", juce::Justification::centredLeft);
+        col (r0->close, "GATE CLOSE", juce::Justification::centred);
+        col (r0->retrig, "RETRIGGER", juce::Justification::centred);
+        col (r0->dyn, "DYNAMICS", juce::Justification::centred);
+        col (r0->thru, "THRU", juce::Justification::centred);
+    }
 
     for (int t = 0; t < rows.size(); ++t)
     {
@@ -1199,7 +1555,7 @@ void TriggerPanel::paint (juce::Graphics& g)
     g.setFont (juce::FontOptions (11.5f));
     g.drawFittedText ("Route your drum tracks to the plugin's trigger inputs in your DAW (side-chain / extra inputs): input 1 = kick, 2 = snare, "
                       "then the toms. Each hit above the threshold plays the chosen drum (with all its mics) and is also sent to MIDI out. "
-                      "In Logic, instruments get one side-chain input: it feeds input 1.",
+                      "Thru mixes the input itself into the main output. In Logic, instruments get one side-chain input: it feeds input 1.",
                       helpArea, juce::Justification::centredLeft, 2);
 }
 
@@ -1218,12 +1574,14 @@ void TriggerPanel::resized()
         row->name.setBounds (a.removeFromLeft (170).withTrimmedBottom (a.getHeight() / 2 - 2));
         row->target.setBounds (a.removeFromLeft (160).withSizeKeepingCentre (160, 24));
         a.removeFromLeft (10);
+        // gate open (threshold bar), gate close, retrigger, dynamics, thru, hit LED
+        const int knobH = juce::jmin (44, a.getHeight());
+        auto thr = a.removeFromLeft (juce::jmin (380, a.getWidth() / 2)).withSizeKeepingCentre (juce::jmin (380, a.getWidth() / 2), 26);
+        a.removeFromLeft (16);
         row->ledArea = a.removeFromRight (40).withSizeKeepingCentre (16, 16);
-        row->close.setBounds (a.removeFromRight (100).withSizeKeepingCentre (100, juce::jmin (44, a.getHeight())));
-        row->dyn.setBounds (a.removeFromRight (100).withSizeKeepingCentre (100, juce::jmin (44, a.getHeight())));
-        row->retrig.setBounds (a.removeFromRight (100).withSizeKeepingCentre (100, juce::jmin (44, a.getHeight())));
-        a.removeFromRight (16);
-        auto thr = a.withSizeKeepingCentre (a.getWidth(), 26);
+        const int kw = juce::jmin (130, a.getWidth() / 4);
+        for (auto* k : { &row->close, &row->retrig, &row->dyn, &row->thru })
+            k->setBounds (a.removeFromLeft (kw).withSizeKeepingCentre (kw, knobH));
         row->threshold.setBounds (thr);
         row->meterArea = thr.withTrimmedRight (64).reduced (6, 7);   // under the slider track, left of its text box
     }
@@ -1327,6 +1685,7 @@ GCODrumsPanel::GCODrumsPanel (GCODrumsProcessor& p)
     status.setColour (juce::Label::textColourId, colours::dim);
     status.setFont (juce::FontOptions (12.5f));
     status.setJustificationType (juce::Justification::centredRight);
+    status.setBorderSize ({ 1, 2, 1, 0 });   // the path ends right next to the folder button
     addAndMakeVisible (status);
 
     folderButton.onClick = [this] { chooseFolder(); };
@@ -1424,10 +1783,6 @@ GCODrumsPanel::GCODrumsPanel (GCODrumsProcessor& p)
     GCODrumsProcessor::getPresetFolder().createDirectory();
     refreshPresets();
 
-    // Right-click on a channel: other samples for it
-    for (int c = 0; c < strips.size(); ++c)
-        strips[c]->onSamplesMenu = [this, c] { showSamplesMenu (c); };
-
     for (auto* b : { &mixerTab, &triggerTab })
     {
         b->setColour (juce::TextButton::buttonOnColourId, colours::close.withAlpha (0.4f));
@@ -1502,7 +1857,15 @@ void GCODrumsPanel::resized()
     auto header = r.removeFromTop (46);
     logoArea = header.removeFromLeft (46).withSizeKeepingCentre (46, 46);
     header.removeFromLeft (10);
-    {   // MIXER / TRIGGER, next to the logo
+    {   // plugin name + kit, as wide as their text
+        const int w = 8 + juce::jmax (juce::GlyphArrangement::getStringWidthInt (title.getFont(), title.getText()),
+                                      juce::GlyphArrangement::getStringWidthInt (kit.getFont(), kit.getText()));
+        auto titleArea = header.removeFromLeft (w);
+        title.setBounds (titleArea.removeFromTop (26));
+        kit.setBounds (titleArea);
+        header.removeFromLeft (20);
+    }
+    {   // MIXER / TRIGGER, right of the name
         auto tabs = header.removeFromLeft (190).withSizeKeepingCentre (190, 28);
         mixerTab.setBounds (tabs.removeFromLeft (92));
         tabs.removeFromLeft (6);
@@ -1516,15 +1879,16 @@ void GCODrumsPanel::resized()
         presetSave.setBounds (pr);
         header.removeFromLeft (14);
     }
-    auto titleArea = header.removeFromLeft (400);
-    title.setBounds (titleArea.removeFromTop (26));
-    kit.setBounds (titleArea);
 
+    // samples folder: button on the right, the set selector (if shown) and the path right next to it
     folderButton.setBounds (header.removeFromRight (150).removeFromTop (30).withTrimmedTop (2));
-    header.removeFromRight (8);
-    sampleSet.setBounds (header.removeFromRight (170).removeFromTop (30).withTrimmedTop (2));
-    header.removeFromRight (10);
-    status.setBounds (header.removeFromTop (30));
+    header.removeFromRight (6);
+    if (sampleSetShown)
+    {
+        sampleSet.setBounds (header.removeFromRight (170).removeFromTop (30).withTrimmedTop (2));
+        header.removeFromRight (6);
+    }
+    status.setBounds (header.removeFromTop (30).withTrimmedTop (2));
 
     r.removeFromTop (310);   // the kit photo shows here
     padsTop = r.getY() - 6;
@@ -1593,34 +1957,17 @@ void GCODrumsPanel::refreshPresets()
         presetBox.addItem (presetList[i].getFileNameWithoutExtension(), i + 1);
 }
 
-void GCODrumsPanel::showSamplesMenu (int c)
-{
-    juce::PopupMenu m;
-    m.addItem (1, "Load other samples for this channel...");
-    m.addItem (2, "Use the library samples", proc.getChannelSamples (c) != juce::File());
-    m.showMenuAsync ({}, [this, c] (int r)
-    {
-        if (r == 2)
-            proc.setChannelSamples (c, {});
-        if (r != 1)
-            return;
-        extraChooser = std::make_unique<juce::FileChooser> ("Folder with samples for this channel (named like the library: PREFIX_MIC_V1_RR1.wav)",
-                                                            proc.getSamplesFolder());
-        extraChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
-            [this, c] (const juce::FileChooser& fc)
-            {
-                const auto f = fc.getResult();
-                if (f.isDirectory())
-                    proc.setChannelSamples (c, f);
-            });
-    });
-}
-
 void GCODrumsPanel::timerCallback()
 {
     if (++setCheck % 60 == 0)   // about every 2 s: show the set selector only when both sets are there
     {
-        sampleSet.setVisible (proc.hasBothSampleSets());
+        const bool both = proc.hasBothSampleSets();
+        sampleSet.setVisible (both);
+        if (both != sampleSetShown)
+        {
+            sampleSetShown = both;
+            resized();
+        }
         sampleSet.setSelectedId (proc.isOriginalSampleSet() ? 2 : 1, juce::dontSendNotification);
     }
     for (int c = 0; c < sad::NumChannels; ++c)

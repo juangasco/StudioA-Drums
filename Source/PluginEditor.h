@@ -71,12 +71,12 @@ private:
         juce::TextButton on { "ON" };
         juce::Label name;
         juce::ComboBox target;
-        juce::Slider threshold, retrig, dyn, close;
+        juce::Slider threshold, retrig, dyn, close, thru;
         float level = -100.0f, led = 0.0f;
         int lastHits = 0;
         std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> onAtt;
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> targetAtt;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> thrAtt, retrigAtt, dynAtt, closeAtt;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> thrAtt, retrigAtt, dynAtt, closeAtt, thruAtt;
         juce::Rectangle<int> meterArea, ledArea;
     };
 
@@ -99,8 +99,6 @@ public:
 
     LevelMeter meter;
     std::function<void (int)> onFx;
-    std::function<void()> onSamplesMenu;   // right-click: other samples for this channel
-    void mouseDown (const juce::MouseEvent&) override;
 
 private:
     const int channel;
@@ -171,6 +169,61 @@ private:
     int channel = 0;
 };
 
+/** SAMPLES page of the FX panel: for one mic channel and one drum, a grid of velocity layers (rows)
+    by round robins (columns). Each cell can take any audio file (click or drag & drop); its X puts
+    the library sample back. Kept in the plugin state and in presets. */
+class SamplesPage : public juce::Component,
+                    public juce::FileDragAndDropTarget,
+                    public juce::SettableTooltipClient,
+                    private juce::Timer
+{
+public:
+    explicit SamplesPage (GCODrumsProcessor&);
+    ~SamplesPage() override;
+    void setChannel (int channel);
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragMove (const juce::StringArray&, int x, int y) override;
+    void fileDragExit (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int x, int y) override;
+
+    static constexpr int numColumns = 3;   // RR1..RR3
+
+private:
+    struct Cell
+    {
+        juce::Rectangle<int> area, clearArea;
+        int layer = 0, rr = 0;
+        bool available = false;
+        juce::File file;
+    };
+
+    void timerCallback() override;
+    void refresh();
+    void layoutCells();
+    int cellAt (juce::Point<int>) const;
+    int currentDrum() const;
+    static bool isAudioFile (const juce::String& path);
+
+    GCODrumsProcessor& proc;
+    int channel = -1;
+    std::vector<int> drums;          // drums recorded on this channel (the body selector)
+    std::vector<int> grid;           // round robins per velocity layer of the chosen drum
+    std::vector<Cell> cells;
+    juce::ComboBox body;
+    juce::TextButton resetDrum { "Reset this drum" };
+    juce::Rectangle<int> gridArea, headerArea, helpArea;
+    int hover = -1, dropTarget = -1, lastRevision = -1, selectedIndex = 0;
+    juce::String lastKey;
+    std::unique_ptr<juce::FileChooser> chooser;
+};
+
 /** Knob with a caption above and the value below. */
 struct FxKnob
 {
@@ -222,7 +275,8 @@ private:
 
     // Page 2: drive, transient designer, and the envelope (mic channels) or the limiter (master)
     int page = 0;
-    juce::TextButton page1 { "EQ / COMP" }, page2 { "DRIVE / TRANSIENT" }, page3 { "PITCH" };
+    juce::TextButton page1 { "EQ / COMP" }, page2 { "DRIVE / TRANSIENT" }, page3 { "PITCH" }, page4 { "SAMPLES" };
+    SamplesPage samplesPage;
     juce::OwnedArray<FxKnob> pitchKnobs;   // one per drum recorded on this channel
     juce::Rectangle<int> pitchArea;
     juce::TextButton satOn { "DRIVE" }, trOn { "TRANSIENT" }, limOn { "LIMITER" };
@@ -300,6 +354,7 @@ private:
     juce::TextButton folderButton { "Samples folder..." };
     juce::ComboBox sampleSet;   // Normalized / Original, shown when both sets are installed
     int setCheck = 59;
+    bool sampleSetShown = false;
     std::unique_ptr<juce::FileChooser> chooser;
 
     juce::OwnedArray<sadui::Pad> pads;
@@ -318,7 +373,6 @@ private:
     juce::Array<juce::File> presetList;
     std::unique_ptr<juce::FileChooser> extraChooser;
     void refreshPresets();
-    void showSamplesMenu (int channel);
     sadui::TriggerPanel triggerPanel;
     bool showTrigger = false;
     void showPage (bool trigger);

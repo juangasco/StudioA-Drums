@@ -85,9 +85,17 @@ public:
     void savePreset (const juce::File&);
     bool loadPreset (const juce::File&);
 
-    // Other samples for one channel (empty File = the library's samples)
-    void setChannelSamples (int channel, const juce::File& folder);
-    juce::File getChannelSamples (int channel) const;
+    // SAMPLES page: any file in place of one cell (channel, drum, velocity layer, round robin; 0-based).
+    // An empty File puts the library sample back. Kept in the state, so sessions and presets have them.
+    void setCellSample (int channel, int articulation, int layer, int roundRobin, const juce::File&);
+    juce::File getCellSample (int channel, int articulation, int layer, int roundRobin) const;
+    void setCellSamples (const std::vector<sad::SampleOverride>&);   // several cells, one reload
+    void clearCellSamples (int channel, int articulation);   // articulation -1: every drum of the channel
+    std::vector<sad::SampleOverride> getSampleOverrides() const;
+    /** Round robins of each velocity layer of a drum in the library (empty until it is loaded). */
+    std::vector<int> getLibraryGrid (int articulation) const;
+    /** Changes when samples start or finish loading (the UI refreshes on it). */
+    int getSamplesRevision() const { return samplesRevision.load(); }
     /** Drums a trigger input can play (one per pad), in the order of the trigger's drum menu. */
     static std::vector<int> triggerTargets();
 
@@ -163,6 +171,10 @@ private:
 
     mutable juce::CriticalSection statusLock;
     juce::String status { "No samples loaded" };
+    std::array<std::vector<int>, sad::NumArticulations> libraryGrid;   // under statusLock
+    std::atomic<int> samplesRevision { 0 };
+    static juce::String sampleOverridesKey (const juce::ValueTree& state);
+    static void writeCell (juce::ValueTree samplesTree, int ch, int art, int layer, int rr, const juce::File&);
     juce::File samplesFolder;
 
     //==============================================================================
@@ -258,13 +270,14 @@ private:
         std::atomic<float>* retrig = nullptr;
         std::atomic<float>* dyn = nullptr;
         std::atomic<float>* close = nullptr;
+        std::atomic<float>* thru = nullptr;
     };
     struct TriggerState { bool armed = true; int cooldown = 0, collecting = 0; float peak = 0.0f; };
     struct PendingOff { int note, samplesLeft; };
     std::array<TriggerParams, sad::numTriggerInputs> trigParams;
     std::array<TriggerState, sad::numTriggerInputs> trigState;
     std::array<juce::AudioBuffer<float>, sad::numTriggerInputs> trigInputs;
-    std::array<bool, sad::numTriggerInputs> trigActive {};
+    std::array<bool, sad::numTriggerInputs> trigActive {}, trigThru {};
     std::array<std::atomic<float>, sad::numTriggerInputs> trigMeters {};
     std::array<std::atomic<int>, sad::numTriggerInputs> trigHits {};
     juce::AudioBuffer<float> thruBuffer;

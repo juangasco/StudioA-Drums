@@ -7,8 +7,8 @@ using namespace sad;
 class GCODrumsProcessor::LoaderThread : public juce::Thread
 {
 public:
-    LoaderThread (GCODrumsProcessor& o, juce::File f)
-        : juce::Thread ("GCO Drums sample loader"), owner (o), folder (std::move (f)) {}
+    LoaderThread (GCODrumsProcessor& o, juce::File f, std::vector<sad::SampleOverride> ov)
+        : juce::Thread ("GCO Drums sample loader"), owner (o), folder (std::move (f)), overrides (std::move (ov)) {}
 
     ~LoaderThread() override { cancel(); }
 
@@ -20,7 +20,7 @@ public:
 
     void run() override
     {
-        auto lib = Library::load (folder, shouldCancel);
+        auto lib = Library::load (folder, overrides, shouldCancel);
         if (lib == nullptr || shouldCancel)
         {
             owner.loading = false;
@@ -32,6 +32,7 @@ public:
             text << "  |  " << lib->warnings[0]
                  << (lib->warnings.size() > 1 ? " (+" + juce::String (lib->warnings.size() - 1) + " more)" : juce::String());
 
+        const auto grid = lib->grid;
         auto* raw = lib.get();
         {
             const juce::ScopedLock sl (owner.ownedLock);
@@ -42,13 +43,16 @@ public:
         {
             const juce::ScopedLock sl (owner.statusLock);
             owner.status = text;
+            owner.libraryGrid = grid;
         }
+        owner.samplesRevision.fetch_add (1);
         owner.loading = false;
     }
 
 private:
     GCODrumsProcessor& owner;
     juce::File folder;
+    std::vector<sad::SampleOverride> overrides;
     std::atomic<bool> shouldCancel { false };
 };
 
@@ -275,6 +279,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout GCODrumsProcessor::createLay
         trigGroup->addChild (makeFloat (id + "_retrig", name + " Retrigger", skewed (5.0f, 250.0f, 40.0f), 40.0f, msText));
         trigGroup->addChild (makeFloat (id + "_dyn",   name + " Dynamics",  linear (6.0f, 60.0f), 30.0f, dbPlain));
         trigGroup->addChild (makeFloat (id + "_close", name + " Gate Close", linear (-60.0f, 0.0f), -40.0f, dbPlain));
+        trigGroup->addChild (makeFloat (id + "_thru",  name + " Thru",       volumeRange, -60.0f, dbText));
     }
     layout.add (std::move (trigGroup));
 
@@ -357,6 +362,7 @@ GCODrumsProcessor::GCODrumsProcessor()
         tp.retrig = apvts.getRawParameterValue (id + "_retrig");
         tp.dyn    = apvts.getRawParameterValue (id + "_dyn");
         tp.close  = apvts.getRawParameterValue (id + "_close");
+        tp.thru   = apvts.getRawParameterValue (id + "_thru");
     }
     bindFx (masterFxParams, "master");
 
@@ -460,12 +466,6 @@ void GCODrumsProcessor::setOriginalSampleSet (bool original)
 
 void GCODrumsProcessor::startLoading (const juce::File& chosenFolder)
 {
-    {
-        std::array<juce::File, sad::NumChannels> folders;
-        for (int c = 0; c < sad::NumChannels; ++c)
-            folders[(size_t) c] = getChannelSamples (c);
-        sad::setChannelSampleFolders (folders);
-    }
     auto folder = chosenFolder;
     if (hasBothSampleSets())
         folder = findSetFolder (chosenFolder, originalSet.load() ? "Original Samples" : "Normalized Samples");
@@ -474,7 +474,8 @@ void GCODrumsProcessor::startLoading (const juce::File& chosenFolder)
         loader->cancel();
 
     loading = true;
-    loader = std::make_unique<LoaderThread> (*this, folder);
+    loader = std::make_unique<LoaderThread> (*this, folder, getSampleOverrides());
+    samplesRevision.fetch_add (1);
     loader->startThread (juce::Thread::Priority::low);
 }
 
@@ -1108,22 +1109,126 @@ bool GCODrumsProcessor::loadPreset (const juce::File& f)
     if (! st.isValid() || ! st.hasType (apvts.state.getType()))
         return false;
     apvts.replaceState (st);
-    startLoading (samplesFolder);   // per-channel samples of the preset
+    startLoading (samplesFolder);   // the preset's own samples (SAMPLES page)
     return true;
 }
 
-void GCODrumsProcessor::setChannelSamples (int c, const juce::File& folder)
+//==============================================================================
+// SAMPLES page: per-cell overrides, kept in the state (sessions and presets) as
+// <SAMPLES><SAMPLE drum="KIK" ch="kickin" v="1" rr="1" path="..."/></SAMPLES>
+static const juce::Identifier samplesTreeId ("SAMPLES"), sampleId ("SAMPLE");
+
+static int articulationForPrefix (const juce::String& p)
 {
-    const juce::Identifier key ("chsamples_" + juce::String (c));
-    if (folder.isDirectory()) apvts.state.setProperty (key, folder.getFullPathName(), nullptr);
-    else                      apvts.state.removeProperty (key, nullptr);
+    for (int a = 0; a < sad::NumArticulations; ++a)
+        if (p.equalsIgnoreCase (sad::articulationPrefix (a)))
+            return a;
+    return -1;
+}
+
+static int channelForId (const juce::String& id)
+{
+    for (int c = 0; c < sad::NumChannels; ++c)
+        if (id == sad::channelId (c))
+            return c;
+    return -1;
+}
+
+static juce::ValueTree findCell (const juce::ValueTree& tree, int ch, int art, int layer, int rr)
+{
+    for (auto child : tree)
+        if (child.hasType (sampleId)
+            && articulationForPrefix (child.getProperty ("drum").toString()) == art
+            && channelForId (child.getProperty ("ch").toString()) == ch
+            && (int) child.getProperty ("v") == layer + 1
+            && (int) child.getProperty ("rr") == rr + 1)
+            return child;
+    return {};
+}
+
+void GCODrumsProcessor::setCellSample (int ch, int art, int layer, int rr, const juce::File& file)
+{
+    setCellSamples ({ { art, ch, layer, rr, file } });
+}
+
+void GCODrumsProcessor::setCellSamples (const std::vector<sad::SampleOverride>& list)
+{
+    if (list.empty())
+        return;
+    auto tree = apvts.state.getOrCreateChildWithName (samplesTreeId, nullptr);
+    for (const auto& o : list)
+        writeCell (tree, o.channel, o.articulation, o.layer, o.roundRobin, o.file);
     startLoading (samplesFolder);
 }
 
-juce::File GCODrumsProcessor::getChannelSamples (int c) const
+void GCODrumsProcessor::writeCell (juce::ValueTree tree, int ch, int art, int layer, int rr, const juce::File& file)
 {
-    const auto p = apvts.state.getProperty ("chsamples_" + juce::String (c)).toString();
-    return p.isNotEmpty() ? juce::File (p) : juce::File();
+    auto cell = findCell (tree, ch, art, layer, rr);
+    if (cell.isValid())
+        tree.removeChild (cell, nullptr);
+    if (file.existsAsFile())
+    {
+        juce::ValueTree t (sampleId);
+        t.setProperty ("drum", sad::articulationPrefix (art), nullptr);
+        t.setProperty ("ch", sad::channelId (ch), nullptr);
+        t.setProperty ("v", layer + 1, nullptr);
+        t.setProperty ("rr", rr + 1, nullptr);
+        t.setProperty ("path", file.getFullPathName(), nullptr);
+        tree.appendChild (t, nullptr);
+    }
+}
+
+juce::File GCODrumsProcessor::getCellSample (int ch, int art, int layer, int rr) const
+{
+    const auto cell = findCell (apvts.state.getChildWithName (samplesTreeId), ch, art, layer, rr);
+    return cell.isValid() ? juce::File (cell.getProperty ("path").toString()) : juce::File();
+}
+
+void GCODrumsProcessor::clearCellSamples (int ch, int art)
+{
+    auto tree = apvts.state.getChildWithName (samplesTreeId);
+    bool changed = false;
+    for (int i = tree.getNumChildren(); --i >= 0;)
+    {
+        const auto child = tree.getChild (i);
+        if (channelForId (child.getProperty ("ch").toString()) == ch
+            && (art < 0 || articulationForPrefix (child.getProperty ("drum").toString()) == art))
+        {
+            tree.removeChild (i, nullptr);
+            changed = true;
+        }
+    }
+    if (changed)
+        startLoading (samplesFolder);
+}
+
+std::vector<sad::SampleOverride> GCODrumsProcessor::getSampleOverrides() const
+{
+    std::vector<sad::SampleOverride> list;
+    for (const auto& child : apvts.state.getChildWithName (samplesTreeId))
+    {
+        sad::SampleOverride o;
+        o.articulation = articulationForPrefix (child.getProperty ("drum").toString());
+        o.channel = channelForId (child.getProperty ("ch").toString());
+        o.layer = (int) child.getProperty ("v") - 1;
+        o.roundRobin = (int) child.getProperty ("rr") - 1;
+        o.file = juce::File (child.getProperty ("path").toString());
+        if (o.articulation >= 0 && o.channel >= 0 && o.layer >= 0 && o.roundRobin >= 0)
+            list.push_back (o);
+    }
+    return list;
+}
+
+juce::String GCODrumsProcessor::sampleOverridesKey (const juce::ValueTree& state)
+{
+    const auto tree = state.getChildWithName (samplesTreeId);
+    return tree.isValid() ? tree.toXmlString() : juce::String();
+}
+
+std::vector<int> GCODrumsProcessor::getLibraryGrid (int art) const
+{
+    const juce::ScopedLock sl (statusLock);
+    return libraryGrid[(size_t) juce::jlimit (0, sad::NumArticulations - 1, art)];
 }
 
 juce::String GCODrumsProcessor::tuneParamId (int articulation)
@@ -1147,7 +1252,10 @@ bool GCODrumsProcessor::readTriggerInputs (juce::AudioBuffer<float>& buffer, int
     {
         auto& dst = trigInputs[(size_t) t];
         trigActive[(size_t) t] = false;
-        if (t + 1 > getBusCount (true) || ! getBus (true, t)->isEnabled() || trigParams[(size_t) t].on->load() < 0.5f)
+        trigThru[(size_t) t] = false;
+        const bool on = trigParams[(size_t) t].on->load() >= 0.5f;
+        const bool thru = trigParams[(size_t) t].thru->load() > -60.0f;   // the input is heard even with the trigger off
+        if (t + 1 > getBusCount (true) || ! getBus (true, t)->isEnabled() || ! (on || thru))
             continue;
 
         auto in = getBusBuffer (buffer, true, t);
@@ -1162,7 +1270,8 @@ bool GCODrumsProcessor::readTriggerInputs (juce::AudioBuffer<float>& buffer, int
             dst.addFrom (0, 0, in, 1, 0, numSamples);
             dst.applyGain (0, 0, numSamples, 0.5f);
         }
-        trigActive[(size_t) t] = true;
+        trigActive[(size_t) t] = on;
+        trigThru[(size_t) t] = thru;
         any = true;
     }
     return any;
@@ -1179,10 +1288,24 @@ void GCODrumsProcessor::detectTriggers (juce::MidiBuffer& midi, int numSamples)
 
     for (int t = 0; t < numTriggerInputs; ++t)
     {
-        if (! trigActive[(size_t) t])
-            continue;
-
         const auto& tp = trigParams[(size_t) t];
+
+        // thru: the trigger input mixed into the main output (before the master)
+        if (trigThru[(size_t) t])
+        {
+            const float g = juce::Decibels::decibelsToGain (tp.thru->load(), -60.0f);
+            thruBuffer.addFrom (0, 0, trigInputs[(size_t) t], 0, 0, numSamples, g);
+            thruBuffer.addFrom (1, 0, trigInputs[(size_t) t], 0, 0, numSamples, g);
+        }
+
+        if (! trigActive[(size_t) t])
+        {
+            float meter = trigInputs[(size_t) t].getMagnitude (0, 0, numSamples);
+            if (meter > trigMeters[(size_t) t].load())
+                trigMeters[(size_t) t].store (meter);
+            continue;
+        }
+
         auto& st = trigState[(size_t) t];
         const float* x = trigInputs[(size_t) t].getReadPointer (0);
         const float thr = juce::Decibels::decibelsToGain (tp.thr->load());
@@ -1280,10 +1403,13 @@ void GCODrumsProcessor::setStateInformation (const void* data, int size)
         const juce::String path = state.getProperty ("samplesPath").toString();
         if (state.hasProperty ("uiScale"))
             uiScale.store ((float) (double) state.getProperty ("uiScale"));
+        const bool samplesChanged = sampleOverridesKey (state) != sampleOverridesKey (apvts.state);
         apvts.replaceState (state);
 
         if (path.isNotEmpty() && juce::File (path).isDirectory() && juce::File (path) != samplesFolder)
             setSamplesFolder (juce::File (path));
+        else if (samplesChanged && samplesFolder != juce::File())
+            startLoading (samplesFolder);
     }
 }
 
