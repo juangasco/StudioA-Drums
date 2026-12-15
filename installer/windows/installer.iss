@@ -59,8 +59,11 @@ Name: "{autoprograms}\{#Product}"; Filename: "{app}\{#Product}.exe"; Components:
 Filename: "{app}\{#Product}.exe"; Description: "Open {#Product}"; Components: standalone; Flags: nowait postinstall skipifsilent unchecked
 
 [Code]
-{ Samples go where the plugin looks by default: <the user's Music folder>\<MusicFolder>\Samples }
-function SamplesDest(Param: String): String;
+#ifdef SamplesDir
+var
+  SamplesPage: TInputDirWizardPage;
+
+function DefaultSamplesDest: String;
 var
   Music: String;
 begin
@@ -68,3 +71,23 @@ begin
     Music := ExpandConstant('{%USERPROFILE}') + '\Music';
   Result := Music + '\{#MusicFolder}\Samples';
 end;
+
+procedure InitializeWizard;
+begin
+  SamplesPage := CreateInputDirPage(wpSelectComponents, 'Samples folder', 'Where should the samples be installed?',
+    'The plugin finds the samples on its own in the folder below. If you choose another folder, select it in the plugin with "Samples folder..." after installing.',
+    False, '');
+  SamplesPage.Add('');
+  SamplesPage.Values[0] := DefaultSamplesDest;
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = SamplesPage.ID) and not WizardIsComponentSelected('samples');
+end;
+
+function SamplesDest(Param: String): String;
+begin
+  Result := SamplesPage.Values[0];
+end;
+#endif

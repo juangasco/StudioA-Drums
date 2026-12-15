@@ -35,6 +35,14 @@ if [ -z "$MUSIC_DIR" ] || [ "$MUSIC_DIR" = "$HOME" ]; then MUSIC_DIR="$HOME/Musi
 DEST="$MUSIC_DIR/$MUSIC_FOLDER/Samples"
 
 if [ -d "$HERE/Samples" ]; then
+    if [ -t 0 ]; then
+        echo
+        read -r -p "Samples folder [$DEST]: " ans
+        if [ -n "$ans" ]; then
+            DEST="${ans/#\~/$HOME}"
+            echo "  Choose this folder in the plugin with \"Samples folder...\"."
+        fi
+    fi
     mkdir -p "$DEST"
     for SET in "Normalized Samples" "Original Samples"; do
         if [ -d "$HERE/Samples/$SET" ]; then

@@ -77,6 +77,17 @@ public:
 
     /** Parameter ID of a drum's tune knob ("tune_kik", "tune_snrb"...). */
     static juce::String tuneParamId (int articulation);
+    /** Parameter ID of a channel's tune ("tune_ch1"...). */
+    static juce::String channelTuneId (int channel);
+
+    // Presets: the whole mixer/FX/trigger state (and per-channel samples) in one file
+    static juce::File getPresetFolder();
+    void savePreset (const juce::File&);
+    bool loadPreset (const juce::File&);
+
+    // Other samples for one channel (empty File = the library's samples)
+    void setChannelSamples (int channel, const juce::File& folder);
+    juce::File getChannelSamples (int channel) const;
     /** Drums a trigger input can play (one per pad), in the order of the trigger's drum menu. */
     static std::vector<int> triggerTargets();
 
@@ -110,7 +121,9 @@ private:
         int articulation = -1;
         int note = -1;
         double releaseAt = -1.0;   // seconds since the hit when the note-off arrived (ADSR release)
-        double pitch = 1.0;        // tune of the drum when it was hit
+        double pitch = 1.0;
+        std::array<double, sad::NumChannels> chRatio {};   // tune of each channel when it was hit
+        double endPos = 0.0;        // tune of the drum when it was hit
         juce::uint32 startedAt = 0;
         bool releasing = false;
         float fade = 1.0f;
@@ -225,6 +238,7 @@ private:
     std::atomic<float>* masterVolume = nullptr;
     std::array<std::atomic<float>*, 4> selectorParams {};
     std::array<std::atomic<float>*, sad::NumArticulations> tuneParams {};
+    std::array<std::atomic<float>*, sad::NumChannels> chTuneParams {};
 
     // Master limiter
     sad::Limiter limiter;
@@ -243,7 +257,7 @@ private:
         std::atomic<float>* thr = nullptr;
         std::atomic<float>* retrig = nullptr;
         std::atomic<float>* dyn = nullptr;
-        std::atomic<float>* thru = nullptr;
+        std::atomic<float>* close = nullptr;
     };
     struct TriggerState { bool armed = true; int cooldown = 0, collecting = 0; float peak = 0.0f; };
     struct PendingOff { int note, samplesLeft; };

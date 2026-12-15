@@ -71,12 +71,12 @@ private:
         juce::TextButton on { "ON" };
         juce::Label name;
         juce::ComboBox target;
-        juce::Slider threshold, retrig, dyn, thru;
+        juce::Slider threshold, retrig, dyn, close;
         float level = -100.0f, led = 0.0f;
         int lastHits = 0;
         std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> onAtt;
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> targetAtt;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> thrAtt, retrigAtt, dynAtt, thruAtt;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> thrAtt, retrigAtt, dynAtt, closeAtt;
         juce::Rectangle<int> meterArea, ledArea;
     };
 
@@ -99,6 +99,8 @@ public:
 
     LevelMeter meter;
     std::function<void (int)> onFx;
+    std::function<void()> onSamplesMenu;   // right-click: other samples for this channel
+    void mouseDown (const juce::MouseEvent&) override;
 
 private:
     const int channel;
@@ -311,6 +313,12 @@ private:
 
     juce::Rectangle<int> closeArea, busArea, sharedArea, masterArea;
     juce::TextButton mixerTab { "MIXER" }, triggerTab { "TRIGGER" };
+    juce::ComboBox presetBox;
+    juce::TextButton presetSave { "SAVE" };
+    juce::Array<juce::File> presetList;
+    std::unique_ptr<juce::FileChooser> extraChooser;
+    void refreshPresets();
+    void showSamplesMenu (int channel);
     sadui::TriggerPanel triggerPanel;
     bool showTrigger = false;
     void showPage (bool trigger);

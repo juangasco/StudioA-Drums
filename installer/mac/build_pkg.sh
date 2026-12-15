@@ -68,7 +68,7 @@ $PRODUCT $VERSION
 
 This installs the plugin (VST3, AU, CLAP), the standalone app and the samples.
 
-The samples go to your Music folder: ~/Music/$MUSIC_FOLDER/Samples. Both sample sets are installed (Normalized and Original); choose which one plays with the menu next to "Samples folder..." in the plugin.
+The samples go to your Music folder: ~/Music/$MUSIC_FOLDER/Samples. Both sample sets are installed (Normalized and Original); choose which one plays with the menu next to "Samples folder..." in the plugin. To keep them somewhere else, move the Samples folder after installing and choose it in the plugin with "Samples folder...".
 
 To install only some of the parts, use "Customize".
 EOF

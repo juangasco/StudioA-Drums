@@ -6,7 +6,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "")
 
-project(GCODrums VERSION 1.1.0)
+project(GCODrums VERSION 1.2.0)
 
 # ---------------------------------------------------------------------------
 # Which kit to build. The engine and UI are the same; Source/Kit.h holds the

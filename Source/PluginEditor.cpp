@@ -160,6 +160,7 @@ ChannelStrip::ChannelStrip (APVTS& state, const juce::String& id, const juce::St
     name.setFont (juce::FontOptions (13.0f, juce::Font::bold));
     name.setColour (juce::Label::textColourId, colours::text);
     addAndMakeVisible (name);
+    name.setInterceptsMouseClicks (false, false);   // right-click on the name opens the samples menu
 
     output.addItemList (outputs, 1);
     output.setTooltip ("Output: the main mix (or the drum's bus), or a direct output");
@@ -222,6 +223,12 @@ void ChannelStrip::refreshFx (bool panelOpenHere)
         fxButton.setColour (juce::TextButton::textColourOffId, text);
         fxButton.setColour (juce::TextButton::buttonColourId, active ? colour.withAlpha (0.22f) : juce::Colour (0xff2a2e34));
     }
+}
+
+void ChannelStrip::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu() && onSamplesMenu)
+        onSamplesMenu();
 }
 
 void ChannelStrip::paint (juce::Graphics& g)
@@ -575,7 +582,7 @@ FxPanel::FxPanel (GCODrumsProcessor& p) : proc (p), curve (p), envView (p)
     page1.onClick = [this] { setPage (0); };
     page2.onClick = [this] { setPage (1); };
     page3.onClick = [this] { setPage (2); };
-    page3.setTooltip ("Pitch per drum: tunes all the mics of the drum together (close mics, overheads, rooms)");
+    page3.setTooltip ("Tune of this channel (+/-12 semitones)");
 
     for (auto* b : { &eqOn, &compOn, &satOn, &trOn, &limOn, &envOn })
     {
@@ -776,22 +783,10 @@ void FxPanel::setChannel (int c)
         envView.setChannel (c);
     }
 
-    // PITCH page: the drums recorded on this channel (all of them for shared mics and the master)
+    // PITCH page: the tune of this channel
     pitchKnobs.clear();
-    for (int a = 0; a < sad::NumArticulations; ++a)
+    if (! isMaster && ! isBus)
     {
-        if (! sad::isSlotLeader (a))
-            continue;
-        bool uses = isMaster;
-        if (isBus)
-            for (int ch = 0; ch < sad::NumChannels && ! uses; ++ch)
-                uses = sad::groupBusForChannel (ch) == bus && sad::drumUsesChannel (a, ch);
-        if (! isMaster && ! isBus)
-            for (int other = 0; other < sad::NumArticulations && ! uses; ++other)
-                uses = sad::slotOf (other) == a && sad::drumUsesChannel (other, c);
-        if (! uses)
-            continue;
-
         auto* k = pitchKnobs.add (new FxKnob());
         k->slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         k->slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 72, 16);
@@ -800,12 +795,12 @@ void FxPanel::setChannel (int c)
         k->slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
         GcoLookAndFeel::makeBipolar (k->slider);
         addChildComponent (k->slider);
-        k->caption.setText (sad::slotName (a), juce::dontSendNotification);
+        k->caption.setText ("TUNE", juce::dontSendNotification);
         k->caption.setJustificationType (juce::Justification::centred);
         k->caption.setFont (juce::FontOptions (11.0f, juce::Font::bold));
         k->caption.setColour (juce::Label::textColourId, colours::dim);
         addChildComponent (k->caption);
-        attachSlider (*k, GCODrumsProcessor::tuneParamId (a));
+        attachSlider (*k, GCODrumsProcessor::channelTuneId (c));
     }
 
     curve.setTarget (c, id);
@@ -916,7 +911,7 @@ void FxPanel::paint (juce::Graphics& g)
     {
         g.setColour (colours::dim);
         g.setFont (juce::FontOptions (12.0f));
-        g.drawText ("Pitch per drum: it tunes every mic of the drum together (close mics, overheads and rooms), so they stay in phase.",
+        g.drawText (pitchKnobs.isEmpty() ? "Tune is set on each channel: open the FX of a channel." : "Tune of this channel. Tuning the mics of a drum differently changes how they sum (phase).",
                     pitchArea.removeFromTop (24), juce::Justification::centredLeft);
     }
     else if (page == 0)
@@ -1118,10 +1113,10 @@ TriggerPanel::TriggerPanel (GCODrumsProcessor& p) : proc (p)
         };
         knob (row->retrig, "Retrigger: minimum time between two hits");
         knob (row->dyn, "Dynamics: how many dB above the threshold reach full velocity");
-        knob (row->thru, "Thru: the input audio mixed into the main output");
+        knob (row->close, "Gate close: the input must fall below this level before the next hit");
         row->retrigAtt = std::make_unique<APVTS::SliderAttachment> (state, id + "_retrig", row->retrig);
         row->dynAtt    = std::make_unique<APVTS::SliderAttachment> (state, id + "_dyn", row->dyn);
-        row->thruAtt   = std::make_unique<APVTS::SliderAttachment> (state, id + "_thru", row->thru);
+        row->closeAtt  = std::make_unique<APVTS::SliderAttachment> (state, id + "_close", row->close);
         row->lastHits = proc.getTriggerHits (t);
     }
     startTimerHz (30);
@@ -1163,7 +1158,7 @@ void TriggerPanel::paint (juce::Graphics& g)
     g.drawText ("DRUM", hdr.removeFromLeft (cols[2]), juce::Justification::centredLeft);
     auto knobsHdr = hdr.removeFromRight (3 * 100 + 40);
     knobsHdr.removeFromRight (40);
-    g.drawText ("THRU", knobsHdr.removeFromRight (100), juce::Justification::centred);
+    g.drawText ("GATE CLOSE", knobsHdr.removeFromRight (100), juce::Justification::centred);
     g.drawText ("DYNAMICS", knobsHdr.removeFromRight (100), juce::Justification::centred);
     g.drawText ("RETRIGGER", knobsHdr.removeFromRight (100), juce::Justification::centred);
     g.drawText ("INPUT LEVEL  /  THRESHOLD", hdr, juce::Justification::centredLeft);
@@ -1224,7 +1219,7 @@ void TriggerPanel::resized()
         row->target.setBounds (a.removeFromLeft (160).withSizeKeepingCentre (160, 24));
         a.removeFromLeft (10);
         row->ledArea = a.removeFromRight (40).withSizeKeepingCentre (16, 16);
-        row->thru.setBounds (a.removeFromRight (100).withSizeKeepingCentre (100, juce::jmin (44, a.getHeight())));
+        row->close.setBounds (a.removeFromRight (100).withSizeKeepingCentre (100, juce::jmin (44, a.getHeight())));
         row->dyn.setBounds (a.removeFromRight (100).withSizeKeepingCentre (100, juce::jmin (44, a.getHeight())));
         row->retrig.setBounds (a.removeFromRight (100).withSizeKeepingCentre (100, juce::jmin (44, a.getHeight())));
         a.removeFromRight (16);
@@ -1401,6 +1396,38 @@ GCODrumsPanel::GCODrumsPanel (GCODrumsProcessor& p)
     fxPanel.onClose = [this] { fxPanel.setVisible (false); };
     addChildComponent (fxPanel);
 
+    // Presets
+    presetBox.setTextWhenNothingSelected ("Presets");
+    presetBox.setTooltip ("Load a preset (" + GCODrumsProcessor::getPresetFolder().getFullPathName() + ")");
+    presetBox.onChange = [this]
+    {
+        const int i = presetBox.getSelectedId() - 1;
+        if (i >= 0 && i < presetList.size())
+            proc.loadPreset (presetList[i]);
+    };
+    addAndMakeVisible (presetBox);
+    presetSave.setTooltip ("Save the current settings as a preset");
+    presetSave.onClick = [this]
+    {
+        extraChooser = std::make_unique<juce::FileChooser> ("Save preset", GCODrumsProcessor::getPresetFolder().getChildFile ("My preset.gcopreset"), "*.gcopreset");
+        extraChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+            [this] (const juce::FileChooser& fc)
+            {
+                const auto f = fc.getResult();
+                if (f == juce::File())
+                    return;
+                proc.savePreset (f.withFileExtension ("gcopreset"));
+                refreshPresets();
+            });
+    };
+    addAndMakeVisible (presetSave);
+    GCODrumsProcessor::getPresetFolder().createDirectory();
+    refreshPresets();
+
+    // Right-click on a channel: other samples for it
+    for (int c = 0; c < strips.size(); ++c)
+        strips[c]->onSamplesMenu = [this, c] { showSamplesMenu (c); };
+
     for (auto* b : { &mixerTab, &triggerTab })
     {
         b->setColour (juce::TextButton::buttonOnColourId, colours::close.withAlpha (0.4f));
@@ -1482,6 +1509,13 @@ void GCODrumsPanel::resized()
         triggerTab.setBounds (tabs.removeFromLeft (92));
         header.removeFromLeft (14);
     }
+    {   // presets, next to the tabs
+        auto pr = header.removeFromLeft (290).withSizeKeepingCentre (290, 28);
+        presetBox.setBounds (pr.removeFromLeft (210));
+        pr.removeFromLeft (6);
+        presetSave.setBounds (pr);
+        header.removeFromLeft (14);
+    }
     auto titleArea = header.removeFromLeft (400);
     title.setBounds (titleArea.removeFromTop (26));
     kit.setBounds (titleArea);
@@ -1548,6 +1582,38 @@ void GCODrumsPanel::resized()
 
     // The FX panel opens over the kit photo.
     fxPanel.setBounds (14, title.getBottom() + 26, getWidth() - 28, padsTop - title.getBottom() - 26 - 4);
+}
+
+void GCODrumsPanel::refreshPresets()
+{
+    presetList = GCODrumsProcessor::getPresetFolder().findChildFiles (juce::File::findFiles, false, "*.gcopreset");
+    presetList.sort();
+    presetBox.clear (juce::dontSendNotification);
+    for (int i = 0; i < presetList.size(); ++i)
+        presetBox.addItem (presetList[i].getFileNameWithoutExtension(), i + 1);
+}
+
+void GCODrumsPanel::showSamplesMenu (int c)
+{
+    juce::PopupMenu m;
+    m.addItem (1, "Load other samples for this channel...");
+    m.addItem (2, "Use the library samples", proc.getChannelSamples (c) != juce::File());
+    m.showMenuAsync ({}, [this, c] (int r)
+    {
+        if (r == 2)
+            proc.setChannelSamples (c, {});
+        if (r != 1)
+            return;
+        extraChooser = std::make_unique<juce::FileChooser> ("Folder with samples for this channel (named like the library: PREFIX_MIC_V1_RR1.wav)",
+                                                            proc.getSamplesFolder());
+        extraChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+            [this, c] (const juce::FileChooser& fc)
+            {
+                const auto f = fc.getResult();
+                if (f.isDirectory())
+                    proc.setChannelSamples (c, f);
+            });
+    });
 }
 
 void GCODrumsPanel::timerCallback()

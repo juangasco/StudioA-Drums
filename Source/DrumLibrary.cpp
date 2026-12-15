@@ -1,9 +1,25 @@
+#include <mutex>
 #include "DrumLibrary.h"
 #include <map>
 #include <regex>
 
 namespace sad
 {
+
+static std::mutex channelFoldersLock;
+static std::array<juce::File, NumChannels> channelFolders;
+
+void setChannelSampleFolders (const std::array<juce::File, NumChannels>& folders)
+{
+    const std::lock_guard<std::mutex> l (channelFoldersLock);
+    channelFolders = folders;
+}
+
+std::array<juce::File, NumChannels> getChannelSampleFolders()
+{
+    const std::lock_guard<std::mutex> l (channelFoldersLock);
+    return channelFolders;
+}
 
 int channelForMic (const juce::String& mic)
 {
@@ -64,6 +80,7 @@ std::unique_ptr<Library> Library::load (const juce::File& root, const std::atomi
         prefixes += (a > 0 ? "|" : "") + std::string (articulationPrefix (a));
     const std::regex pattern ("^(" + prefixes + ")_(.+)_V([0-9]+)_RR([0-9]+)$", std::regex::icase);
 
+    const auto channelOverride = getChannelSampleFolders();
     struct Entry { int art, ch, layer, rr; juce::File file; };
     std::vector<Entry> entries;
 
@@ -90,8 +107,31 @@ std::unique_ptr<Library> Library::load (const juce::File& root, const std::atomi
             lib->warnings.add ("Unknown mic in " + file.getFileName());
             continue;
         }
+        if (channelOverride[(size_t) ch].isDirectory())
+            continue;   // this channel uses other samples (below)
 
         entries.push_back ({ art, ch, std::stoi (m[3].str()) - 1, std::stoi (m[4].str()) - 1, file });
+    }
+
+    // Other samples for a channel (right-click on the channel): same naming, any mic token
+    for (int oc = 0; oc < NumChannels; ++oc)
+    {
+        if (! channelOverride[(size_t) oc].isDirectory())
+            continue;
+        for (const auto& f : juce::RangedDirectoryIterator (channelOverride[(size_t) oc], true, "*.wav;*.aif;*.aiff;*.flac", juce::File::findFiles))
+        {
+            if (shouldCancel.load())
+                return nullptr;
+            const auto file = f.getFile();
+            const auto name = file.getFileNameWithoutExtension().toStdString();
+            std::smatch m;
+            if (! std::regex_match (name, m, pattern))
+                continue;
+            const juce::String prefix = juce::String (m[1].str()).toUpperCase();
+            for (int a = 0; a < NumArticulations; ++a)
+                if (prefix == articulationPrefix (a))
+                    entries.push_back ({ a, oc, std::stoi (m[3].str()) - 1, std::stoi (m[4].str()) - 1, file });
+        }
     }
 
     // The same sample found twice usually means a folder holding both sample sets was chosen.
