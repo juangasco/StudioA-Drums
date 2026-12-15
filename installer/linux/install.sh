@@ -1,22 +1,15 @@
 #!/usr/bin/env bash
-# Installs the plugin for the current user and, optionally, downloads the samples.
-#   ./install.sh                       asks which sample set to download
-#   ./install.sh --samples normalized  (or original, or none) without asking
+# Installs the plugin for the current user, and the samples when they come with it
+# (both sets, "Normalized Samples" and "Original Samples", into <Music>/<MUSIC_FOLDER>/Samples).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 . "$HERE/config.env"
 
-SAMPLES=""
-while [ $# -gt 0 ]; do
-    case "$1" in
-        --samples) SAMPLES="${2:-}"; shift 2 ;;
-        --samples=*) SAMPLES="${1#*=}"; shift ;;
-        -h|--help) sed -n '2,5p' "$0"; exit 0 ;;
-        *) echo "Unknown option: $1"; exit 1 ;;
-    esac
-done
+case "${1:-}" in
+    -h|--help) sed -n '2,4p' "$0"; exit 0 ;;
+esac
 
 echo "Installing $PRODUCT"
 
@@ -41,47 +34,21 @@ MUSIC_DIR="$(xdg-user-dir MUSIC 2>/dev/null || true)"
 if [ -z "$MUSIC_DIR" ] || [ "$MUSIC_DIR" = "$HOME" ]; then MUSIC_DIR="$HOME/Music"; fi
 DEST="$MUSIC_DIR/$MUSIC_FOLDER/Samples"
 
-if [ -z "$SAMPLES" ]; then
-    if [ -t 0 ]; then
-        echo
-        echo "Download the samples now? (internet connection needed)"
-        echo "  1) Normalized samples (recommended)"
-        echo "  2) Original samples (levels as recorded)"
-        echo "  3) No, I already have them / I'll install them myself"
-        read -r -p "Choose 1, 2 or 3 [1]: " ans
-        case "${ans:-1}" in 1) SAMPLES=normalized ;; 2) SAMPLES=original ;; *) SAMPLES=none ;; esac
-    else
-        SAMPLES=none
-    fi
-fi
-
-case "$SAMPLES" in
-    normalized) SET="Normalized" ;;
-    original)   SET="Original" ;;
-    none|"")    SET="" ;;
-    *) echo "--samples must be normalized, original or none"; exit 1 ;;
-esac
-
-if [ -n "$SET" ]; then
-    URL="https://github.com/$REPO/releases/download/$SAMPLES_TAG/$ASSET_PREFIX-Samples-$SET.zip"
-    TMP="$(mktemp -d)"
-    trap 'rm -rf "$TMP"' EXIT
-    echo
-    echo "Downloading the $SAMPLES samples..."
-    if command -v curl >/dev/null; then
-        curl -fL --progress-bar -o "$TMP/samples.zip" "$URL"
-    else
-        wget -q --show-progress -O "$TMP/samples.zip" "$URL"
-    fi
+if [ -d "$HERE/Samples" ]; then
     mkdir -p "$DEST"
-    # one sample set at a time: the plugin warns about duplicated samples otherwise
-    rm -rf "$DEST/Normalized Samples" "$DEST/Original Samples"
-    if command -v unzip >/dev/null; then
-        unzip -q -o "$TMP/samples.zip" -d "$DEST"
-    else
-        python3 -m zipfile -e "$TMP/samples.zip" "$DEST"
-    fi
+    for SET in "Normalized Samples" "Original Samples"; do
+        if [ -d "$HERE/Samples/$SET" ]; then
+            rm -rf "${DEST:?}/$SET"
+            cp -R "$HERE/Samples/$SET" "$DEST/"
+        fi
+    done
     echo "  Samples    -> $DEST"
+    echo "  (choose Normalized or Original with the menu next to \"Samples folder...\" in the plugin)"
+else
+    echo
+    echo "Samples: download $ASSET_PREFIX-Samples-Normalized.zip and/or -Original.zip from"
+    echo "  https://github.com/$REPO/releases"
+    echo "and unzip them into $DEST"
 fi
 
 echo

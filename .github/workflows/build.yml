@@ -69,6 +69,23 @@ jobs:
             echo "REPO=$REPO"; echo "SAMPLES_TAG=$SAMPLES_TAG"; echo "BUNDLE_ID=$BUNDLE_ID"; echo "VERSION=$VERSION"
           } >> "$GITHUB_ENV"
 
+      - name: Get the samples from the release (for the installers)
+        if: github.event_name == 'release' || inputs.release_tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+        run: |
+          mkdir -p samples-zips samples
+          gh release download "$TAG" -R "${{ github.repository }}" -p "$ASSET_PREFIX-Samples-*.zip" -D samples-zips
+          for z in samples-zips/*.zip; do
+            if command -v unzip > /dev/null; then unzip -q -o "$z" -d samples; else 7z x -y -osamples "$z" > /dev/null; fi
+          done
+          for set in "Normalized Samples" "Original Samples"; do
+            [ -d "samples/$set" ] || { echo "The release needs $ASSET_PREFIX-Samples-Normalized.zip and -Original.zip"; exit 1; }
+          done
+          echo "SAMPLES_DIR=$PWD/samples" >> "$GITHUB_ENV"
+
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -80,13 +97,15 @@ jobs:
           Copy-Item -Recurse "$art\CLAP" pkg\CLAP
           Copy-Item -Recurse "$art\Standalone" pkg\Standalone
           Push-Location pkg; 7z a "..\out\$env:ASSET_PREFIX-Windows.zip" * | Out-Null; Pop-Location
+          if (-not $env:SAMPLES_DIR) { Write-Host "No release: skipping the installer"; exit 0 }
+          $samples = (Resolve-Path $env:SAMPLES_DIR).Path
           $find = { Get-ChildItem "${env:ProgramFiles}\Inno Setup *\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName }
           $iscc = & $find
           if (-not $iscc) { choco install innosetup -y --no-progress | Out-Null; $iscc = & $find }
           Write-Host "Using $iscc"
           & $iscc /Q "/DProduct=$env:PRODUCT" "/DVersion=$env:VERSION" "/DAssetPrefix=$env:ASSET_PREFIX" `
             "/DMusicFolder=$env:MUSIC_FOLDER" "/DRepo=$env:REPO" "/DSamplesTag=$env:SAMPLES_TAG" `
-            "/DBundleId=$env:BUNDLE_ID" "/DArtDir=$art" "/DOutDir=$PWD\out" installer\windows\installer.iss
+            "/DBundleId=$env:BUNDLE_ID" "/DArtDir=$art" "/DOutDir=$PWD\out" "/DSamplesDir=$samples" installer\windows\installer.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Package (Mac)
@@ -96,17 +115,21 @@ jobs:
           mkdir -p pkg out
           cp -R $art/VST3 $art/CLAP $art/AU $art/Standalone pkg/
           (cd pkg && zip -qry "../out/$ASSET_PREFIX-Mac.zip" .)
-          installer/mac/build_pkg.sh "$art" "$VERSION" "out/$ASSET_PREFIX-Installer-Mac.pkg"
+          if [ -z "${SAMPLES_DIR:-}" ]; then echo "No release: skipping the installer"; exit 0; fi
+          bash installer/mac/build_pkg.sh "$art" "$VERSION" "out/$ASSET_PREFIX-Installer-Mac.pkg" "$SAMPLES_DIR"
 
       - name: Package (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get install -y makeself
           art=build/GCODrums_artefacts/Release
           mkdir -p pkg out
           cp -R $art/VST3 $art/CLAP $art/Standalone pkg/
           cp installer/linux/install.sh installer/config.env pkg/
           (cd pkg && zip -qry "../out/$ASSET_PREFIX-Linux.zip" .)
+          if [ -z "${SAMPLES_DIR:-}" ]; then echo "No release: skipping the installer"; exit 0; fi
+          sudo apt-get install -y makeself
+          mkdir -p pkg/Samples
+          cp -R "$SAMPLES_DIR/Normalized Samples" "$SAMPLES_DIR/Original Samples" pkg/Samples/
           makeself --quiet pkg "out/$ASSET_PREFIX-Installer-Linux.run" "$PRODUCT $VERSION" ./install.sh
 
       - name: Upload installers and zips

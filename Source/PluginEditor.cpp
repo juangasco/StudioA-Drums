@@ -1335,6 +1335,12 @@ GCODrumsPanel::GCODrumsPanel (GCODrumsProcessor& p)
     addAndMakeVisible (status);
 
     folderButton.onClick = [this] { chooseFolder(); };
+    sampleSet.addItem ("Normalized samples", 1);
+    sampleSet.addItem ("Original samples", 2);
+    sampleSet.setSelectedId (proc.isOriginalSampleSet() ? 2 : 1, juce::dontSendNotification);
+    sampleSet.setTooltip ("Sample set: normalized (louder, same balance) or the levels as recorded");
+    sampleSet.onChange = [this] { proc.setOriginalSampleSet (sampleSet.getSelectedId() == 2); };
+    addChildComponent (sampleSet);
     addAndMakeVisible (folderButton);
 
     // One pad per drum; drums that share a selector slot (e.g. two snares) share one pad.
@@ -1481,6 +1487,8 @@ void GCODrumsPanel::resized()
     kit.setBounds (titleArea);
 
     folderButton.setBounds (header.removeFromRight (150).removeFromTop (30).withTrimmedTop (2));
+    header.removeFromRight (8);
+    sampleSet.setBounds (header.removeFromRight (170).removeFromTop (30).withTrimmedTop (2));
     header.removeFromRight (10);
     status.setBounds (header.removeFromTop (30));
 
@@ -1544,6 +1552,11 @@ void GCODrumsPanel::resized()
 
 void GCODrumsPanel::timerCallback()
 {
+    if (++setCheck % 60 == 0)   // about every 2 s: show the set selector only when both sets are there
+    {
+        sampleSet.setVisible (proc.hasBothSampleSets());
+        sampleSet.setSelectedId (proc.isOriginalSampleSet() ? 2 : 1, juce::dontSendNotification);
+    }
     for (int c = 0; c < sad::NumChannels; ++c)
     {
         strips[c]->meter.push (proc.takeChannelMeter (c));

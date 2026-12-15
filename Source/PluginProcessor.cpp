@@ -385,6 +385,7 @@ GCODrumsProcessor::GCODrumsProcessor()
 
     uiScale.store ((float) globalSettings->getDoubleValue ("uiScale", 0.7));
 
+    originalSet = globalSettings->getValue ("sampleSet") == "Original";
     const auto saved = globalSettings->getValue ("samplesPath");
     // a saved folder that no longer exists falls back to the default (where the installer puts the samples)
     const juce::File savedFolder (saved.isNotEmpty() ? juce::File (saved) : juce::File());
@@ -429,8 +430,38 @@ juce::String GCODrumsProcessor::getStatusText() const
     return status;
 }
 
-void GCODrumsProcessor::startLoading (const juce::File& folder)
+juce::File GCODrumsProcessor::findSetFolder (const juce::File& folder, const juce::String& name)
 {
+    for (const auto& d : folder.findChildFiles (juce::File::findDirectories, false))
+        if (d.getFileName().equalsIgnoreCase (name))
+            return d;
+    return {};
+}
+
+bool GCODrumsProcessor::hasBothSampleSets() const
+{
+    return findSetFolder (samplesFolder, "Normalized Samples").isDirectory()
+        && findSetFolder (samplesFolder, "Original Samples").isDirectory();
+}
+
+void GCODrumsProcessor::setOriginalSampleSet (bool original)
+{
+    if (originalSet.exchange (original) == original)
+        return;
+    if (globalSettings != nullptr)
+    {
+        globalSettings->setValue ("sampleSet", original ? "Original" : "Normalized");
+        globalSettings->saveIfNeeded();
+    }
+    startLoading (samplesFolder);
+}
+
+void GCODrumsProcessor::startLoading (const juce::File& chosenFolder)
+{
+    auto folder = chosenFolder;
+    if (hasBothSampleSets())
+        folder = findSetFolder (chosenFolder, originalSet.load() ? "Original Samples" : "Normalized Samples");
+
     if (loader != nullptr)
         loader->cancel();
 

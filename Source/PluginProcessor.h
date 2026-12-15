@@ -47,6 +47,13 @@ public:
 
     void setSamplesFolder (const juce::File& folder);
     juce::File getSamplesFolder() const;
+
+    // When the samples folder holds both "Normalized Samples" and "Original Samples",
+    // only one set is loaded (choosing both would duplicate every sample).
+    bool hasBothSampleSets() const;
+    bool isOriginalSampleSet() const { return originalSet.load(); }
+    void setOriginalSampleSet (bool original);
+    static juce::File findSetFolder (const juce::File& folder, const juce::String& name);
     juce::String getStatusText() const;
     bool isLoading() const { return loading.load(); }
 
@@ -118,6 +125,7 @@ private:
 
     void timerCallback() override;
     void startLoading (const juce::File& folder);
+    std::atomic<bool> originalSet { false };
     void installPendingLibrary();
 
     void handleMidi (const juce::MidiMessage&);

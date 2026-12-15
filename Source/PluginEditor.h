@@ -296,6 +296,8 @@ private:
     juce::Image background, logo;
     juce::Rectangle<int> logoArea;
     juce::TextButton folderButton { "Samples folder..." };
+    juce::ComboBox sampleSet;   // Normalized / Original, shown when both sets are installed
+    int setCheck = 59;
     std::unique_ptr<juce::FileChooser> chooser;
 
     juce::OwnedArray<sadui::Pad> pads;

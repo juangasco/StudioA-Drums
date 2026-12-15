@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Builds the macOS installer (.pkg) from the Release build.
-#   installer/mac/build_pkg.sh <artefacts dir> <version> <output.pkg>
+#   installer/mac/build_pkg.sh <artefacts dir> <version> <output.pkg> [samples dir]
+# The samples dir holds "Normalized Samples" and "Original Samples"; both are installed.
 set -euo pipefail
 
-ART="$1"; VERSION="$2"; OUT="$3"
+ART="$1"; VERSION="$2"; OUT="$3"; SAMPLES="${4:-}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 . "$HERE/../config.env"
@@ -44,28 +45,32 @@ component au   "$ART/AU/$PRODUCT.component"     /Library/Audio/Plug-Ins/Componen
 component clap "$ART/CLAP/$PRODUCT.clap"        /Library/Audio/Plug-Ins/CLAP
 component app  "$ART/Standalone/$PRODUCT.app"   /Applications
 
-# Samples: no payload, the script downloads them into the user's Music folder
-samples_pkg () {  # id set
-    local id="$1" set="$2"
-    mkdir -p "$WORK/scripts-$id"
-    sed -e "s|@SET@|$set|g" -e "s|@REPO@|$REPO|g" -e "s|@TAG@|$SAMPLES_TAG|g" \
-        -e "s|@PREFIX@|$ASSET_PREFIX|g" -e "s|@FOLDER@|$MUSIC_FOLDER|g" \
-        "$HERE/samples-postinstall.sh" > "$WORK/scripts-$id/postinstall"
-    chmod +x "$WORK/scripts-$id/postinstall"
-    pkgbuild --nopayload --scripts "$WORK/scripts-$id" --identifier "$BUNDLE_ID.pkg.$id" \
-        --version "$VERSION" "$WORK/pkgs/$id.pkg"
-}
-samples_pkg samples-normalized Normalized
-samples_pkg samples-original Original
+# Samples: installed to a staging folder, then moved to the user's Music folder by the postinstall script
+HAS_SAMPLES=0
+if [ -n "$SAMPLES" ]; then
+    for set in "Normalized Samples" "Original Samples"; do
+        [ -d "$SAMPLES/$set" ] || { echo "Missing $SAMPLES/$set"; exit 1; }
+    done
+    root="$WORK/root-samples/Samples"
+    mkdir -p "$root"
+    cp -R "$SAMPLES/Normalized Samples" "$SAMPLES/Original Samples" "$root/"
+    find "$root" -name ".DS_Store" -delete
+    mkdir -p "$WORK/scripts-samples"
+    sed -e "s|@FOLDER@|$MUSIC_FOLDER|g" "$HERE/samples-postinstall.sh" > "$WORK/scripts-samples/postinstall"
+    chmod +x "$WORK/scripts-samples/postinstall"
+    pkgbuild --root "$WORK/root-samples" --install-location "/Library/Application Support/GCO Studios/$MUSIC_FOLDER" \
+        --scripts "$WORK/scripts-samples" --identifier "$BUNDLE_ID.pkg.samples" --version "$VERSION" "$WORK/pkgs/samples.pkg"
+    HAS_SAMPLES=1
+fi
 
 cat > "$WORK/res/welcome.txt" <<EOF
 $PRODUCT $VERSION
 
-This installs the plugin (VST3, AU, CLAP) and the standalone app, and can download the samples.
+This installs the plugin (VST3, AU, CLAP), the standalone app and the samples.
 
-Samples: choose ONE set in "Customize" (Normalized is selected by default). They are downloaded during the installation, so you need an internet connection. They go to your Music folder: ~/Music/$MUSIC_FOLDER/Samples.
+The samples go to your Music folder: ~/Music/$MUSIC_FOLDER/Samples. Both sample sets are installed (Normalized and Original); choose which one plays with the menu next to "Samples folder..." in the plugin.
 
-If you already have the samples somewhere else, untick the samples and choose your folder in the plugin with "Samples folder...".
+To install only some of the parts, use "Customize".
 EOF
 
 cat > "$WORK/distribution.xml" <<EOF
@@ -80,23 +85,18 @@ cat > "$WORK/distribution.xml" <<EOF
         <line choice="au"/>
         <line choice="clap"/>
         <line choice="app"/>
-        <line choice="samples-normalized"/>
-        <line choice="samples-original"/>
+$( [ $HAS_SAMPLES = 1 ] && echo '        <line choice="samples"/>' || true )
     </choices-outline>
     <choice id="vst3" title="VST3 plugin" description="/Library/Audio/Plug-Ins/VST3"><pkg-ref id="$BUNDLE_ID.pkg.vst3"/></choice>
     <choice id="au" title="Audio Unit (AU) plugin" description="/Library/Audio/Plug-Ins/Components (Logic, GarageBand...)"><pkg-ref id="$BUNDLE_ID.pkg.au"/></choice>
     <choice id="clap" title="CLAP plugin" description="/Library/Audio/Plug-Ins/CLAP"><pkg-ref id="$BUNDLE_ID.pkg.clap"/></choice>
     <choice id="app" title="Standalone app" description="/Applications"><pkg-ref id="$BUNDLE_ID.pkg.app"/></choice>
-    <choice id="samples-normalized" title="Samples: Normalized (recommended)" start_selected="true"
-            description="Downloads the normalized samples (internet needed). Choose only one sample set."><pkg-ref id="$BUNDLE_ID.pkg.samples-normalized"/></choice>
-    <choice id="samples-original" title="Samples: Original" start_selected="false"
-            description="Downloads the samples with the levels as recorded (internet needed). Choose only one sample set."><pkg-ref id="$BUNDLE_ID.pkg.samples-original"/></choice>
+$( [ $HAS_SAMPLES = 1 ] && echo "    <choice id=\"samples\" title=\"Samples (Normalized and Original)\" description=\"~/Music/$MUSIC_FOLDER/Samples\"><pkg-ref id=\"$BUNDLE_ID.pkg.samples\"/></choice>" || true )
     <pkg-ref id="$BUNDLE_ID.pkg.vst3">vst3.pkg</pkg-ref>
     <pkg-ref id="$BUNDLE_ID.pkg.au">au.pkg</pkg-ref>
     <pkg-ref id="$BUNDLE_ID.pkg.clap">clap.pkg</pkg-ref>
     <pkg-ref id="$BUNDLE_ID.pkg.app">app.pkg</pkg-ref>
-    <pkg-ref id="$BUNDLE_ID.pkg.samples-normalized">samples-normalized.pkg</pkg-ref>
-    <pkg-ref id="$BUNDLE_ID.pkg.samples-original">samples-original.pkg</pkg-ref>
+$( [ $HAS_SAMPLES = 1 ] && echo "    <pkg-ref id=\"$BUNDLE_ID.pkg.samples\">samples.pkg</pkg-ref>" || true )
 </installer-gui-script>
 EOF
 

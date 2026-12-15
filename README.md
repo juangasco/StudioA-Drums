@@ -57,12 +57,12 @@ All mics of a hit start on the same sample, so the phase between close mics, ove
 
 ## Samples
 
-The samples are not in this repository. The installers download them for you; for a manual install, get them from the [Releases](../../releases) page. They are 24-bit / 48 kHz WAV files, in two sample sets with the same files:
+The samples are not in this repository. The installers include them; for a manual install, get them from the [Releases](../../releases) page. They are 24-bit / 48 kHz WAV files, in two sample sets with the same files:
 
 - **Normalized** (`GCO-Drums-Studio-A-Samples-Normalized.zip`): one gain per microphone for the whole library, so the loudest hit of each mic is at -1 dBFS. Velocity layers and the balance of each drum in the overheads and rooms are kept. The plugin is louder with this set: start with the master fader around -12 dB.
 - **Original** (`GCO-Drums-Studio-A-Samples-Original.zip`): the levels as they were recorded.
 
-Use **only one** set: choose its folder with **Samples folder...** in the plugin, or unzip it to the default location, where the plugin finds it on its own:
+Unzip one or both sets to the default location, where the plugin finds them on its own. When both sets are there, choose which one plays with the **Normalized / Original** menu next to **Samples folder...**. You can also choose any folder with **Samples folder...**.
 
 - macOS: `~/Music/GCO Drums/Samples`
 - Windows: `C:\Users\<you>\Music\GCO Drums\Samples`
@@ -85,7 +85,7 @@ The samples are free to use in your music and productions, including commercial 
 
 ## Building
 
-Every push builds the plugin for macOS (VST3, AU, CLAP, Standalone; universal binary), Windows (VST3, CLAP, Standalone) and Linux (VST3, CLAP, Standalone; x86-64) with GitHub Actions, together with the installers and the zips. Download them from the run's **Artifacts**. Publishing a GitHub release attaches them to it. The installer settings are in [`installer/config.env`](installer/config.env).
+Every push builds the plugin for macOS (VST3, AU, CLAP, Standalone; universal binary), Windows (VST3, CLAP, Standalone) and Linux (VST3, CLAP, Standalone; x86-64) with GitHub Actions, together with the installers and the zips. Download them from the run's **Artifacts**. Publishing a GitHub release builds the installers too, with the samples zips attached to that release inside them (upload both samples zips before publishing), and attaches everything to the release. The installer settings are in [`installer/config.env`](installer/config.env).
 
 To build locally you need CMake 3.22+ and Xcode (macOS), Visual Studio 2022 (Windows) or GCC/Clang (Linux). On Linux, install the development packages first (Debian/Ubuntu):
 
@@ -114,13 +114,13 @@ Download from the [Releases](../../releases) page. There are two ways:
 | Windows | `GCO-Drums-Studio-A-Installer-Windows.exe` |
 | Linux | `GCO-Drums-Studio-A-Installer-Linux.run` |
 
-The installer puts the plugin formats in the standard folders and downloads the sample set you choose (Normalized by default; you need an internet connection) into `Music/GCO Drums/Samples`, where the plugin finds it. If you already have the samples, untick them.
+The installer puts the plugin formats in the standard folders and the samples (both sets) in `Music/GCO Drums/Samples`, where the plugin finds them. Choose which set plays with the **Normalized / Original** menu next to **Samples folder...** in the plugin.
 
 The installers are not signed, so the system warns you the first time:
 
-- **macOS**: if it says the installer can't be opened, go to **System Settings > Privacy & Security** and click **Open Anyway** (on older macOS, right-click the .pkg and choose **Open**). Choose the formats and the sample set in **Customize**.
+- **macOS**: if it says the installer can't be opened, go to **System Settings > Privacy & Security** and click **Open Anyway** (on older macOS, right-click the .pkg and choose **Open**). To install only some of the parts, use **Customize**.
 - **Windows**: if SmartScreen says "Windows protected your PC", click **More info > Run anyway**.
-- **Linux**: run it from a terminal: `chmod +x GCO-Drums-Studio-A-Installer-Linux.run && ./GCO-Drums-Studio-A-Installer-Linux.run`. It installs for your user (`~/.vst3`, `~/.clap`, `~/.local/bin`) and asks which samples to download. Add `-- --samples original` (or `normalized`, or `none`) to skip the question.
+- **Linux**: run it from a terminal: `chmod +x GCO-Drums-Studio-A-Installer-Linux.run && ./GCO-Drums-Studio-A-Installer-Linux.run`. It installs for your user (`~/.vst3`, `~/.clap`, `~/.local/bin`, and the samples in your Music folder).
 
 Then restart your DAW and rescan plugins.
 
@@ -147,7 +147,7 @@ sudo xattr -dr com.apple.quarantine "/Library/Audio/Plug-Ins/CLAP/GCO Drums - St
 
 **Windows**: copy `GCO Drums - Studio A.vst3` to `C:\Program Files\Common Files\VST3` and `GCO Drums - Studio A.clap` to `C:\Program Files\Common Files\CLAP`.
 
-**Linux**: unzip it and run `./install.sh` (it does the same as the installer), or copy the plugins yourself:
+**Linux**: unzip it and run `./install.sh` (it installs the plugins for your user), or copy them yourself:
 
 ```
 mkdir -p ~/.vst3 ~/.clap
