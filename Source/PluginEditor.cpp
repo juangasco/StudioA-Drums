@@ -686,7 +686,7 @@ void FxPanel::setTarget (int c, bool edit)
     if (edit != editMode || channel < 0)
     {
         editMode = edit;
-        page = edit ? 3 : 0;   // Edit opens on SAMPLES, FX on EQ / COMP
+        page = edit ? 3 : 0;   // Edit: one window; FX opens on EQ / COMP
     }
     setChannel (c);
     updateTitle();
@@ -716,12 +716,14 @@ void FxPanel::updateVisibility()
     page3.setToggleState (p3, juce::dontSendNotification);
     page4.setToggleState (p4, juce::dontSendNotification);
     page5.setToggleState (page == 4, juce::dontSendNotification);
+    juce::ignoreUnused (p3);
     page1.setVisible (! editMode);
     page2.setVisible (! editMode);
     for (auto* b : { &page3, &page4, &page5 })
-        b->setVisible (editMode);
-    samplesPage.setVisible (p4);
-    for (auto* k : pitchKnobs) { k->slider.setVisible (p3); k->caption.setVisible (p3); }
+        b->setVisible (false);   // Edit is one window: samples, pitch and envelope together
+    const bool edit = editMode && p4;
+    samplesPage.setVisible (edit);
+    for (auto* k : pitchKnobs) { k->slider.setVisible (edit); k->caption.setVisible (edit); }
 
     for (juce::Component* c : std::initializer_list<juce::Component*> { &eqOn, &compOn, &curve, &compType })
         c->setVisible (p1);
@@ -739,7 +741,7 @@ void FxPanel::updateVisibility()
     limOn.setVisible (p2 && isMasterTarget);
     for (auto& k : limKnobs) { k.slider.setVisible (p2 && isMasterTarget); k.caption.setVisible (p2 && isMasterTarget); }
 
-    const bool p5 = page == 4 && hasEnv;
+    const bool p5 = edit && hasEnv;
     envOn.setVisible (p5);
     envView.setVisible (p5);
     for (auto& k : envKnobs) { k.slider.setVisible (p5); k.caption.setVisible (p5); }
@@ -955,15 +957,14 @@ void FxPanel::paint (juce::Graphics& g)
     g.drawRoundedRectangle (r.reduced (0.5f), 8.0f, 1.2f);
 
     g.setColour (colours::panelEdge);
-    if (page == 3 || page == 4)
+    if (page == 3)
     {
-    }
-    else if (page == 2)
-    {
+        // Edit: samples | pitch | envelope
+        g.fillRect (pitchArea.getX() - 14, pitchArea.getY(), 1, pitchArea.getHeight());
+        g.fillRect (envArea.getX() - 14, envArea.getY(), 1, envArea.getHeight());
         g.setColour (colours::dim);
-        g.setFont (juce::FontOptions (12.0f));
-        g.drawText (pitchKnobs.isEmpty() ? "Tune is set on each channel: open the EDIT of a channel." : "Tune of this channel. Tuning the mics of a drum differently changes how they sum (phase).",
-                    pitchArea.removeFromTop (24), juce::Justification::centredLeft);
+        g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+        g.drawText ("PITCH", pitchArea.withHeight (26), juce::Justification::centred);
     }
     else if (page == 0)
     {
@@ -986,15 +987,7 @@ void FxPanel::resized()
     auto top = r.removeFromTop (28);
     closeButton.setBounds (top.removeFromRight (70).reduced (0, 2));
     top.removeFromRight (16);
-    if (editMode)
-    {
-        page5.setBounds (top.removeFromRight (100).reduced (0, 2));
-        top.removeFromRight (6);
-        page3.setBounds (top.removeFromRight (80).reduced (0, 2));
-        top.removeFromRight (6);
-        page4.setBounds (top.removeFromRight (90).reduced (0, 2));
-    }
-    else
+    if (! editMode)
     {
         page2.setBounds (top.removeFromRight (230).reduced (0, 2));
         top.removeFromRight (6);
@@ -1012,23 +1005,28 @@ void FxPanel::resized()
     auto row = [&] (juce::Rectangle<int> col, int n) { return col.withHeight (rowH).withY (col.getY() + n * rowH).reduced (4, 2); };
 
     const int total = r.getWidth();
-    if (page == 4)
+    if (page == 3)
     {
-        // Envelope: toggle, the curve, then ATTACK DECAY SUSTAIN RELEASE
-        envArea = hasEnv ? r.withWidth (juce::jmin (r.getWidth(), 620)) : juce::Rectangle<int>();
+        // Edit, one window: samples on the left, then pitch, then the envelope (all compact)
+        samplesPage.setBounds (r.removeFromLeft (juce::jmin (860, juce::roundToInt (total * 0.58f))));
+        r.removeFromLeft (28);
+        pitchArea = r.removeFromLeft (90);
+        r.removeFromLeft (28);
+        envArea = r.withWidth (juce::jmin (r.getWidth(), 420));
+
+        auto pitch = pitchArea.withTrimmedTop (30);
+        for (auto* k : pitchKnobs)
+            placeKnob (*k, pitch.removeFromTop (100).withSizeKeepingCentre (80, 100));
+
         auto env = envArea;
-        auto envHeader = env.removeFromTop (28);
-        envOn.setBounds (envHeader.removeFromLeft (70).reduced (0, 3));
-        envView.setBounds (env.removeFromTop (juce::jmin (90, env.getHeight() / 3)).reduced (0, 2));
+        envOn.setBounds (env.removeFromTop (26).removeFromLeft (100).reduced (0, 2));
+        env.removeFromTop (4);
+        envView.setBounds (env.removeFromTop (50));
         env.removeFromTop (6);
-        const int ew = env.getWidth() / 4, eh = env.getHeight();
+        const int ew = env.getWidth() / 4;
         for (int i = 0; i < 4; ++i)
-            placeKnob (envKnobs[(size_t) i], juce::Rectangle<int> (env.getX() + i * ew, env.getY(), ew, eh).reduced (2, 0)
-                                                 .withSizeKeepingCentre (juce::jmin (ew - 4, 96), juce::jmin (eh, 110)));
-    }
-    else if (page == 3)
-    {
-        samplesPage.setBounds (r);
+            placeKnob (envKnobs[(size_t) i], juce::Rectangle<int> (env.getX() + i * ew, env.getY(), ew, 100)
+                                                 .withSizeKeepingCentre (juce::jmin (ew - 4, 80), 100));
     }
     else if (page == 2)
     {
@@ -1134,19 +1132,28 @@ SamplesPage::SamplesPage (GCODrumsProcessor& p) : proc (p)
     body.onChange = [this] { copySource = -1; refresh(); };
     addAndMakeVisible (body);
 
-    resetDrum.setTooltip ("Put the library samples back in every slot of this drum");
-    resetDrum.onClick = [this]
-    {
-        if (channel >= 0 && currentDrum() >= 0)
-            proc.clearCellSamples (channel, currentDrum());
-    };
-    addAndMakeVisible (resetDrum);
-
-    clearAll.setTooltip ("Put the library samples back in every slot of this channel (all its drums)");
-    clearAll.onClick = [this]
+    resetAll.setTooltip ("Put the plugin's own samples back in every slot of this channel");
+    resetAll.onClick = [this]
     {
         if (channel >= 0)
             proc.clearCellSamples (channel, -1);
+    };
+    addAndMakeVisible (resetAll);
+
+    clearAll.setTooltip ("Empty every slot of this channel (all its drums): nothing plays until you load samples");
+    clearAll.onClick = [this]
+    {
+        if (channel < 0)
+            return;
+        std::vector<sad::SampleOverride> list;
+        for (const int art : drums)
+        {
+            const auto g = proc.getLibraryGrid (art);
+            for (int l = 0; l < (int) g.size(); ++l)
+                for (int rr = 0; rr < juce::jmin (numColumns, g[(size_t) l]); ++rr)
+                    list.push_back ({ art, channel, l, rr, {}, true });
+        }
+        proc.setCellSamples (list);
     };
     addAndMakeVisible (clearAll);
 }
@@ -1236,8 +1243,8 @@ void SamplesPage::layoutCells()
     if (art < 0 || numLayers == 0 || gridArea.isEmpty())
         return;
 
-    const int labelW = 120;
-    const int rowH = juce::jmin (34, gridArea.getHeight() / numLayers);
+    const int labelW = 84;
+    const int rowH = juce::jmin (26, gridArea.getHeight() / numLayers);
     const int colW = (gridArea.getWidth() - labelW) / numColumns;
     for (int l = 0; l < numLayers; ++l)
         for (int rr = 0; rr < numColumns; ++rr)
@@ -1248,8 +1255,9 @@ void SamplesPage::layoutCells()
             cell.available = rr < grid[(size_t) l];   // only where the library has that hit (its other mics)
             cell.area = juce::Rectangle<int> (gridArea.getX() + labelW + rr * colW, gridArea.getY() + l * rowH, colW, rowH).reduced (3, 2);
             cell.file = cell.available ? proc.getCellSample (channel, art, l, rr) : juce::File();
-            cell.clearArea = cell.file != juce::File() ? cell.area.withLeft (cell.area.getRight() - cell.area.getHeight()).reduced (5)
-                                                       : juce::Rectangle<int>();
+            cell.empty = cell.available && proc.isCellEmpty (channel, art, l, rr);
+            cell.clearArea = cell.changed() ? cell.area.withLeft (cell.area.getRight() - cell.area.getHeight()).reduced (4)
+                                            : juce::Rectangle<int>();
             cells.push_back (cell);
         }
 }
@@ -1272,9 +1280,10 @@ void SamplesPage::paint (juce::Graphics& g)
     const int art = currentDrum();
     g.setFont (juce::FontOptions (12.0f));
     g.setColour (colours::dim);
-    g.drawText ("Click a slot to choose a file, or drop files on it. Right-click or X: back to the library sample. "
-                "Cmd/Ctrl-click a slot, then Cmd/Ctrl-click another (or Cmd/Ctrl-drag) to copy it. Saved with the session and in presets.",
-                helpArea, juce::Justification::centredLeft);
+    g.setFont (juce::FontOptions (11.0f));
+    g.drawFittedText ("Click: choose a file (or drop files).  Right-click: empty.  X: back to the plugin's sample.  "
+                      "Cmd/Ctrl-click a slot, then another (or Cmd/Ctrl-drag): copy.",
+                      helpArea, juce::Justification::centredLeft, 2);
 
     if (art < 0)
         return;
@@ -1290,7 +1299,7 @@ void SamplesPage::paint (juce::Graphics& g)
     for (int rr = 0; rr < numColumns && rr < (int) cells.size(); ++rr)
         g.drawText ("RR" + juce::String (rr + 1), cells[(size_t) rr].area.withY (headerArea.getY()).withHeight (headerArea.getHeight()),
                     juce::Justification::centred);
-    g.drawText ("VELOCITY", headerArea.withWidth (110), juce::Justification::centredLeft);
+    g.drawText ("VEL", headerArea.withWidth (80), juce::Justification::centredLeft);
 
     const int numLayers = (int) grid.size();
     for (const auto& cell : cells)
@@ -1299,10 +1308,10 @@ void SamplesPage::paint (juce::Graphics& g)
         {
             const int lo = cell.layer == 0 ? 1 : sad::layerUpperLimit (cell.layer - 1, numLayers) + 1;
             const int hi = sad::layerUpperLimit (cell.layer, numLayers);
-            auto label = juce::Rectangle<int> (gridArea.getX(), cell.area.getY(), 116, cell.area.getHeight());
+            auto label = juce::Rectangle<int> (gridArea.getX(), cell.area.getY(), 82, cell.area.getHeight());
             g.setColour (colours::close);
             g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-            g.drawText ("V" + juce::String (cell.layer + 1), label.removeFromLeft (34), juce::Justification::centredLeft);
+            g.drawText ("V" + juce::String (cell.layer + 1), label.removeFromLeft (28), juce::Justification::centredLeft);
             g.setColour (colours::dim);
             g.setFont (juce::FontOptions (11.0f));
             g.drawText (juce::String (lo) + "-" + juce::String (hi), label, juce::Justification::centredLeft);
@@ -1310,7 +1319,7 @@ void SamplesPage::paint (juce::Graphics& g)
 
         const int index = (int) (&cell - cells.data());
         auto r = cell.area.toFloat();
-        const bool replaced = cell.file != juce::File();
+        const bool replaced = cell.changed();
         if (! cell.available)
         {
             g.setColour (juce::Colours::black.withAlpha (0.25f));
@@ -1337,10 +1346,18 @@ void SamplesPage::paint (juce::Graphics& g)
         if (replaced)
         {
             textArea.setRight (cell.clearArea.getX() - 4);
-            const bool missing = ! cell.file.existsAsFile();
-            g.setColour (missing ? juce::Colour (0xffe0453a) : colours::text);
-            g.setFont (juce::FontOptions (12.0f));
-            g.drawText ((missing ? "missing: " : "") + cell.file.getFileName(), textArea, juce::Justification::centredLeft, true);
+            g.setFont (juce::FontOptions (11.5f));
+            if (cell.empty)
+            {
+                g.setColour (colours::dim);
+                g.drawText ("Empty", textArea, juce::Justification::centredLeft, true);
+            }
+            else
+            {
+                const bool missing = ! cell.file.existsAsFile();
+                g.setColour (missing ? juce::Colour (0xffe0453a) : colours::text);
+                g.drawText ((missing ? "missing: " : "") + cell.file.getFileName(), textArea, juce::Justification::centredLeft, true);
+            }
 
             // X: back to the library sample
             auto x = cell.clearArea.toFloat();
@@ -1354,7 +1371,7 @@ void SamplesPage::paint (juce::Graphics& g)
         else
         {
             g.setColour (colours::dim);
-            g.setFont (juce::FontOptions (12.0f));
+            g.setFont (juce::FontOptions (11.5f));
             g.drawText ("Original", textArea, juce::Justification::centredLeft);
         }
     }
@@ -1364,12 +1381,12 @@ void SamplesPage::resized()
 {
     auto r = getLocalBounds();
     auto top = r.removeFromTop (28);
-    body.setBounds (top.removeFromLeft (260).reduced (0, 2));
+    body.setBounds (top.removeFromLeft (200).reduced (0, 2));
     top.removeFromLeft (10);
-    resetDrum.setBounds (top.removeFromLeft (110).reduced (0, 2));
+    clearAll.setBounds (top.removeFromLeft (90).reduced (0, 2));
     top.removeFromLeft (6);
-    clearAll.setBounds (top.removeFromLeft (130).reduced (0, 2));
-    helpArea = r.removeFromBottom (20);
+    resetAll.setBounds (top.removeFromLeft (90).reduced (0, 2));
+    helpArea = r.removeFromBottom (28);
     r.removeFromTop (6);
     headerArea = r.removeFromTop (16);
     r.removeFromTop (2);
@@ -1388,8 +1405,9 @@ void SamplesPage::mouseMove (const juce::MouseEvent& e)
         else
         {
             const auto& cell = cells[(size_t) i];
-            setTooltip (cell.file != juce::File() ? cell.file.getFullPathName() + "\nX: back to the library sample"
-                                                  : juce::String ("Library sample. Click or drop a file to replace it."));
+            setTooltip (cell.empty ? juce::String ("Empty: nothing plays on this channel. X: back to the plugin's sample")
+                        : cell.file != juce::File() ? cell.file.getFullPathName() + "\nX: back to the plugin's sample"
+                                                    : juce::String ("The plugin's sample. Click or drop a file to replace it, right-click to empty it."));
         }
         repaint();
     }
@@ -1413,9 +1431,15 @@ void SamplesPage::copyCell (int from, int to)
     const int art = currentDrum();
     if (from < 0 || to < 0 || from == to || art < 0)
         return;
+    const auto& to_ = cells[(size_t) to];
+    if (cells[(size_t) from].empty)
+    {
+        proc.setCellEmpty (channel, art, to_.layer, to_.rr);
+        return;
+    }
     const auto f = fileOf (cells[(size_t) from]);
     if (f.existsAsFile())
-        proc.setCellSample (channel, art, cells[(size_t) to].layer, cells[(size_t) to].rr, f);
+        proc.setCellSample (channel, art, to_.layer, to_.rr, f);
 }
 
 void SamplesPage::mouseDown (const juce::MouseEvent& e)
@@ -1430,12 +1454,12 @@ void SamplesPage::mouseDown (const juce::MouseEvent& e)
     }
     const auto cell = cells[(size_t) i];
 
-    // right-click: clear the slot (back to the library sample)
+    // right-click: clear (empty) the slot
     if (e.mods.isPopupMenu())
     {
         copySource = -1;
-        if (cell.file != juce::File())
-            proc.setCellSample (channel, art, cell.layer, cell.rr, {});
+        if (! cell.empty)
+            proc.setCellEmpty (channel, art, cell.layer, cell.rr);
         repaint();
         return;
     }
@@ -1823,8 +1847,24 @@ GCODrumsPanel::GCODrumsPanel (GCODrumsProcessor& p)
     title.setColour (juce::Label::textColourId, colours::text);
     addAndMakeVisible (title);
 
-    kit.setText (sad::kitName(), juce::dontSendNotification);
+   #ifdef JucePlugin_VersionString
+    const juce::String versionText = "v" JucePlugin_VersionString;
+   #else
+    const juce::String versionText;
+   #endif
+   #if SAD_KIT_MIRIFICO
+    kit.setText (versionText, juce::dontSendNotification);   // the orange line under the name: the version
     kit.setFont (juce::FontOptions (14.0f));
+   #else
+    kit.setText (sad::kitName(), juce::dontSendNotification);
+    kit.setFont (juce::FontOptions (12.5f));
+    version.setText (versionText, juce::dontSendNotification);   // under the kit line
+    version.setFont (juce::FontOptions (11.0f));
+    version.setColour (juce::Label::textColourId, colours::close);
+    version.setBorderSize ({ 0, 5, 0, 5 });
+    addAndMakeVisible (version);
+    kit.setBorderSize ({ 0, 5, 0, 5 });
+   #endif
     kit.setColour (juce::Label::textColourId, colours::close);
     addAndMakeVisible (kit);
 
@@ -2010,8 +2050,17 @@ void GCODrumsPanel::resized()
         const int w = 8 + juce::jmax (juce::GlyphArrangement::getStringWidthInt (title.getFont(), title.getText()),
                                       juce::GlyphArrangement::getStringWidthInt (kit.getFont(), kit.getText()));
         auto titleArea = header.removeFromLeft (w);
-        title.setBounds (titleArea.removeFromTop (26));
-        kit.setBounds (titleArea);
+        if (version.isVisible())
+        {
+            title.setBounds (titleArea.removeFromTop (22));
+            kit.setBounds (titleArea.removeFromTop (13));
+            version.setBounds (titleArea);
+        }
+        else
+        {
+            title.setBounds (titleArea.removeFromTop (26));
+            kit.setBounds (titleArea);
+        }
         header.removeFromLeft (20);
     }
     {   // MIXER / TRIGGER, right of the name

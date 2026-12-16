@@ -36,6 +36,7 @@ struct SampleOverride
 {
     int articulation = 0, channel = 0, layer = 0, roundRobin = 0;
     juce::File file;
+    bool empty = false;   // the slot plays nothing on this channel
 };
 
 //==============================================================================

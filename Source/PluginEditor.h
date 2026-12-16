@@ -203,8 +203,9 @@ private:
     {
         juce::Rectangle<int> area, clearArea;
         int layer = 0, rr = 0;
-        bool available = false;
+        bool available = false, empty = false;
         juce::File file;
+        bool changed() const { return empty || file != juce::File(); }
     };
 
     void timerCallback() override;
@@ -220,7 +221,7 @@ private:
     std::vector<int> grid;           // round robins per velocity layer of the chosen drum
     std::vector<Cell> cells;
     juce::ComboBox body;
-    juce::TextButton resetDrum { "Clear drum" }, clearAll { "Clear all slots" };
+    juce::TextButton resetAll { "Reset all" }, clearAll { "Clear all" };
     void copyCell (int from, int to);
     juce::File fileOf (const Cell&) const;   // the cell's own file, or the library's
     int copySource = -1;                     // Cmd-click: the slot to copy from
@@ -305,7 +306,7 @@ private:
     void setPage (int);
     void updateVisibility();
 
-    juce::TextButton envOn { "ENV" };
+    juce::TextButton envOn { "ENVELOPE" };
     std::unique_ptr<APVTS::ButtonAttachment> envOnAtt;
     EnvView envView;
     std::array<FxKnob, 4> envKnobs;    // attack, decay, sustain, release
@@ -363,7 +364,7 @@ private:
     sadui::GcoLookAndFeel lnf;
 
     juce::TooltipWindow tooltips { this, 600 };
-    juce::Label title, kit, status;
+    juce::Label title, kit, version, status;
     juce::Image background, logo;
     juce::Rectangle<int> logoArea;
     juce::TextButton folderButton { "Samples folder..." };

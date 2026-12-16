@@ -125,7 +125,7 @@ std::unique_ptr<Library> Library::load (const juce::File& root, const std::vecto
         if (o.articulation < 0 || o.articulation >= NumArticulations || o.channel < 0 || o.channel >= NumChannels
             || o.layer < 0 || o.roundRobin < 0)
             continue;
-        if (! o.file.existsAsFile())
+        if (! o.empty && ! o.file.existsAsFile())
         {
             lib->warnings.add ("Sample not found: " + o.file.getFullPathName());
             continue;
@@ -133,7 +133,8 @@ std::unique_ptr<Library> Library::load (const juce::File& root, const std::vecto
         entries.erase (std::remove_if (entries.begin(), entries.end(), [&] (const Entry& e)
                        { return ! e.isOverride && e.art == o.articulation && e.ch == o.channel && e.layer == o.layer && e.rr == o.roundRobin; }),
                        entries.end());
-        entries.push_back ({ o.articulation, o.channel, o.layer, o.roundRobin, o.file, true });
+        if (! o.empty)
+            entries.push_back ({ o.articulation, o.channel, o.layer, o.roundRobin, o.file, true });
     }
 
     // The same sample found twice usually means a folder holding both sample sets was chosen.

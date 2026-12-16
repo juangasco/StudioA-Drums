@@ -90,7 +90,9 @@ public:
     void setCellSample (int channel, int articulation, int layer, int roundRobin, const juce::File&);
     juce::File getCellSample (int channel, int articulation, int layer, int roundRobin) const;
     void setCellSamples (const std::vector<sad::SampleOverride>&);   // several cells, one reload
-    void clearCellSamples (int channel, int articulation);   // articulation -1: every drum of the channel
+    void setCellEmpty (int channel, int articulation, int layer, int roundRobin);   // plays nothing
+    bool isCellEmpty (int channel, int articulation, int layer, int roundRobin) const;
+    void clearCellSamples (int channel, int articulation);   // back to the library; articulation -1: every drum of the channel
     std::vector<sad::SampleOverride> getSampleOverrides() const;
     /** Round robins of each velocity layer of a drum in the library (empty until it is loaded). */
     std::vector<int> getLibraryGrid (int articulation) const;
@@ -177,7 +179,7 @@ private:
     std::map<std::array<int, 4>, juce::File> libraryFiles;              // under statusLock
     std::atomic<int> samplesRevision { 0 };
     static juce::String sampleOverridesKey (const juce::ValueTree& state);
-    static void writeCell (juce::ValueTree samplesTree, int ch, int art, int layer, int rr, const juce::File&);
+    static void writeCell (juce::ValueTree samplesTree, int ch, int art, int layer, int rr, const juce::File&, bool empty);
     juce::File samplesFolder;
 
     //==============================================================================

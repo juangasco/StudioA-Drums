@@ -1156,29 +1156,43 @@ void GCODrumsProcessor::setCellSample (int ch, int art, int layer, int rr, const
     setCellSamples ({ { art, ch, layer, rr, file } });
 }
 
+void GCODrumsProcessor::setCellEmpty (int ch, int art, int layer, int rr)
+{
+    setCellSamples ({ { art, ch, layer, rr, {}, true } });
+}
+
+bool GCODrumsProcessor::isCellEmpty (int ch, int art, int layer, int rr) const
+{
+    const auto cell = findCell (apvts.state.getChildWithName (samplesTreeId), ch, art, layer, rr);
+    return cell.isValid() && (bool) cell.getProperty ("empty");
+}
+
 void GCODrumsProcessor::setCellSamples (const std::vector<sad::SampleOverride>& list)
 {
     if (list.empty())
         return;
     auto tree = apvts.state.getOrCreateChildWithName (samplesTreeId, nullptr);
     for (const auto& o : list)
-        writeCell (tree, o.channel, o.articulation, o.layer, o.roundRobin, o.file);
+        writeCell (tree, o.channel, o.articulation, o.layer, o.roundRobin, o.file, o.empty);
     startLoading (samplesFolder);
 }
 
-void GCODrumsProcessor::writeCell (juce::ValueTree tree, int ch, int art, int layer, int rr, const juce::File& file)
+void GCODrumsProcessor::writeCell (juce::ValueTree tree, int ch, int art, int layer, int rr, const juce::File& file, bool empty)
 {
     auto cell = findCell (tree, ch, art, layer, rr);
     if (cell.isValid())
         tree.removeChild (cell, nullptr);
-    if (file.existsAsFile())
+    if (empty || file.existsAsFile())
     {
         juce::ValueTree t (sampleId);
         t.setProperty ("drum", sad::articulationPrefix (art), nullptr);
         t.setProperty ("ch", sad::channelId (ch), nullptr);
         t.setProperty ("v", layer + 1, nullptr);
         t.setProperty ("rr", rr + 1, nullptr);
-        t.setProperty ("path", file.getFullPathName(), nullptr);
+        if (empty)
+            t.setProperty ("empty", true, nullptr);
+        else
+            t.setProperty ("path", file.getFullPathName(), nullptr);
         tree.appendChild (t, nullptr);
     }
 }
@@ -1186,7 +1200,7 @@ void GCODrumsProcessor::writeCell (juce::ValueTree tree, int ch, int art, int la
 juce::File GCODrumsProcessor::getCellSample (int ch, int art, int layer, int rr) const
 {
     const auto cell = findCell (apvts.state.getChildWithName (samplesTreeId), ch, art, layer, rr);
-    return cell.isValid() ? juce::File (cell.getProperty ("path").toString()) : juce::File();
+    return cell.isValid() && ! (bool) cell.getProperty ("empty") ? juce::File (cell.getProperty ("path").toString()) : juce::File();
 }
 
 void GCODrumsProcessor::clearCellSamples (int ch, int art)
@@ -1217,7 +1231,11 @@ std::vector<sad::SampleOverride> GCODrumsProcessor::getSampleOverrides() const
         o.channel = channelForId (child.getProperty ("ch").toString());
         o.layer = (int) child.getProperty ("v") - 1;
         o.roundRobin = (int) child.getProperty ("rr") - 1;
-        o.file = juce::File (child.getProperty ("path").toString());
+        o.empty = (bool) child.getProperty ("empty");
+        if (! o.empty && child.getProperty ("path").toString().isNotEmpty())
+            o.file = juce::File (child.getProperty ("path").toString());
+        if (! o.empty && o.file == juce::File())
+            continue;
         if (o.articulation >= 0 && o.channel >= 0 && o.layer >= 0 && o.roundRobin >= 0)
             list.push_back (o);
     }
