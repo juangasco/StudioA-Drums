@@ -70,7 +70,7 @@ jobs:
             echo "REPO=$REPO"; echo "SAMPLES_TAG=$SAMPLES_TAG"; echo "BUNDLE_ID=$BUNDLE_ID"; echo "VERSION=$VERSION"
           } >> "$GITHUB_ENV"
 
-      - name: Get the samples from the release (for the installers)
+      - name: Get the samples (for the installers)
         if: github.event_name == 'release' || inputs.release_tag != ''
         shell: bash
         env:
@@ -78,7 +78,10 @@ jobs:
           TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
         run: |
           mkdir -p samples-zips samples
-          gh release download "$TAG" -R "${{ github.repository }}" -p "$ASSET_PREFIX-Samples-*.zip" -D samples-zips
+          # The sample zips live in the SAMPLES_TAG release (installer/config.env), so a new
+          # version doesn't need them uploaded again. Falls back to this release.
+          gh release download "$SAMPLES_TAG" -R "${{ github.repository }}" -p "$ASSET_PREFIX-Samples-*.zip" -D samples-zips \
+            || gh release download "$TAG" -R "${{ github.repository }}" -p "$ASSET_PREFIX-Samples-*.zip" -D samples-zips
           for z in samples-zips/*.zip; do
             if command -v unzip > /dev/null; then unzip -q -o "$z" -d samples; else 7z x -y -osamples "$z" > /dev/null; fi
           done
