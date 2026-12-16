@@ -258,6 +258,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout GCODrumsProcessor::createLay
     masterGroup->addChild (makeFloat ("master_lim_rel",  "Limiter Release", skewed (5.0f, 1000.0f, 100.0f), 100.0f, msText));
     layout.add (std::move (masterGroup));
 
+    // Envelope links (see linkGroupMaster)
+    auto linkGroup = std::make_unique<juce::AudioProcessorParameterGroup> ("envlink", "Envelope links", " | ");
+    for (int c = 0; c < sad::NumChannels; ++c)
+        if (linkGroupMaster (c) == c)
+        {
+            if (micsLinkId (c).isNotEmpty())
+                linkGroup->addChild (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { micsLinkId (c), 1 },
+                                         juce::String (c == sad::KickIn ? "Kick" : "Snare") + " Env Link Mics", false));
+            linkGroup->addChild (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { roomsLinkId (c), 1 },
+                                     juce::String (sad::channelName (c)) + " Env Link OH & Rooms", false));
+        }
+    layout.add (std::move (linkGroup));
+
     // Tune per channel (+/-12 semitones)
     auto tuneGroup = std::make_unique<juce::AudioProcessorParameterGroup> ("tune", "Tune", " | ");
     for (int c = 0; c < sad::NumChannels; ++c)
@@ -356,6 +369,13 @@ GCODrumsProcessor::GCODrumsProcessor()
         if (a == 0)
             for (int c = 0; c < sad::NumChannels; ++c)
                 chTuneParams[(size_t) c] = apvts.getRawParameterValue (channelTuneId (c));
+    for (int c = 0; c < sad::NumChannels; ++c)
+        if (linkGroupMaster (c) == c)
+        {
+            if (micsLinkId (c).isNotEmpty())
+                micsLinkParams[(size_t) c] = apvts.getRawParameterValue (micsLinkId (c));
+            roomsLinkParams[(size_t) c] = apvts.getRawParameterValue (roomsLinkId (c));
+        }
 
     for (int t = 0; t < numTriggerInputs; ++t)
     {
@@ -627,7 +647,10 @@ void GCODrumsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         b.clear (0, numSamples);
     }
     for (int c = 0; c < NumChannels; ++c)
-        envCache[(size_t) c] = getEnvSettings (c);
+    {
+        envCache[(size_t) c] = getEnvSettings (envSourceChannel (c));
+        roomsLinked[(size_t) c] = roomsLinkParams[(size_t) c] != nullptr && roomsLinkParams[(size_t) c]->load() > 0.5f;
+    }
 
     // Sample-accurate: render up to each MIDI event, then handle it.
     // The MIDI buffer is left untouched, so everything that comes in goes out (MIDI thru).
@@ -744,9 +767,13 @@ void GCODrumsProcessor::trigger (int art, int velocity, int note)
     slot->releaseAt = -1.0;
     slot->pitch = 1.0;
     double minRatio = 1.0;
+    slot->owner = ownerChannel (art);
+    const double ownerTune = slot->owner >= 0 ? (double) chTuneParams[(size_t) slot->owner]->load() : 0.0;
     for (int c = 0; c < sad::NumChannels; ++c)
     {
-        const double r = std::pow (2.0, (double) chTuneParams[(size_t) c]->load() / 12.0);
+        // OH and rooms: their own tune plus the drum's (so they stay with its close mic)
+        const double st = (double) chTuneParams[(size_t) c]->load() + (c >= sad::numCloseChannels ? ownerTune : 0.0);
+        const double r = std::pow (2.0, st / 12.0);
         slot->chRatio[(size_t) c] = r;
         if (slot->hit->mics[(size_t) c] != nullptr)
             minRatio = juce::jmin (minRatio, r);
@@ -810,9 +837,13 @@ void GCODrumsProcessor::renderVoice (Voice& v, int start, int num)
 
         // ADSR: evaluated every 16 samples and interpolated in between.
         const auto& env = envCache[(size_t) c];
+        // OH & rooms linked to the drum: its envelope too
+        const sad::EnvSettings* env2 = (c >= sad::numCloseChannels && v.owner >= 0 && roomsLinked[(size_t) v.owner]
+                                        && envCache[(size_t) v.owner].on) ? &envCache[(size_t) v.owner] : nullptr;
         // envelope time runs in output time, so tune does not change the ADSR timing
         const double t0 = v.position / (hit.sampleRate * v.pitch), dt = 1.0 / hostSampleRate;
         float envA = 1.0f, envB = 1.0f;
+        const bool anyEnv = env.on || env2 != nullptr;
 
         for (int i = 0; i < num; ++i)
         {
@@ -820,13 +851,17 @@ void GCODrumsProcessor::renderVoice (Voice& v, int start, int num)
                 break;
 
             float envGain = 1.0f;
-            if (env.on)
+            if (anyEnv)
             {
                 const int k = i & 15;
                 if (k == 0)
                 {
-                    envA = env.at (t0 + i * dt, v.releaseAt);
-                    envB = env.at (t0 + juce::jmin (i + 16, num) * dt, v.releaseAt);
+                    auto both = [&] (double t)
+                    {
+                        return (env.on ? env.at (t, v.releaseAt) : 1.0f) * (env2 != nullptr ? env2->at (t, v.releaseAt) : 1.0f);
+                    };
+                    envA = both (t0 + i * dt);
+                    envB = both (t0 + juce::jmin (i + 16, num) * dt);
                 }
                 envGain = envA + (envB - envA) * (float) k / 16.0f;
             }
@@ -1011,6 +1046,42 @@ void GCODrumsProcessor::mixToOutputs (juce::AudioBuffer<float>& buffer, int numS
     const float mpeak = main.getNumChannels() > 0 ? main.getMagnitude (0, numSamples) : 0.0f;
     if (mpeak > masterMeter.load())
         masterMeter.store (mpeak);
+}
+
+int GCODrumsProcessor::linkGroupMaster (int c)
+{
+    if (c < 0 || c >= sad::numCloseChannels) return -1;
+    if (sad::channelFeedsKickBus (c))  return sad::KickIn;
+    if (sad::channelFeedsSnareBus (c)) return sad::SnareTop;
+    return c;
+}
+
+int GCODrumsProcessor::ownerChannel (int art)
+{
+    for (int c = 0; c < sad::numCloseChannels; ++c)
+        if (sad::drumUsesChannel (art, c))
+            return linkGroupMaster (c);
+    return -1;
+}
+
+juce::String GCODrumsProcessor::micsLinkId (int master)
+{
+    if (master == sad::KickIn)   return "kick_env_link_mics";
+    if (master == sad::SnareTop) return "snare_env_link_mics";
+    return {};
+}
+
+juce::String GCODrumsProcessor::roomsLinkId (int master)
+{
+    return juce::String (sad::channelId (master)) + "_env_link_rooms";
+}
+
+int GCODrumsProcessor::envSourceChannel (int c) const
+{
+    const int m = linkGroupMaster (c);
+    if (m >= 0 && m != c && micsLinkParams[(size_t) m] != nullptr && micsLinkParams[(size_t) m]->load() > 0.5f)
+        return m;
+    return c;
 }
 
 sad::EnvSettings GCODrumsProcessor::getEnvSettings (int ch) const

@@ -308,6 +308,11 @@ private:
 
     juce::TextButton envOn { "ENVELOPE" };
     std::unique_ptr<APVTS::ButtonAttachment> envOnAtt;
+    juce::TextButton linkMics, linkRooms { "LINK OH & ROOMS" };
+    std::unique_ptr<APVTS::ButtonAttachment> linkMicsAtt, linkRoomsAtt;
+    juce::Label envLinkNote;
+    int envSource = -1;          // the channel whose envelope the knobs show (this one, or its linked master)
+    void attachEnvelope();
     EnvView envView;
     std::array<FxKnob, 4> envKnobs;    // attack, decay, sustain, release
     bool hasEnv = false;

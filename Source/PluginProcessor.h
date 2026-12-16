@@ -106,6 +106,15 @@ public:
     /** ADSR of a mic channel (for drawing). */
     sad::EnvSettings getEnvSettings (int ch) const;
 
+    // Envelope links. Kick and snare mics: the group shares the first mic's envelope (Kick In / Snare Top).
+    // OH & rooms: a drum's hits on the shared mics also get its envelope.
+    static int linkGroupMaster (int channel);          // Kick In for the kick mics, Snare Top for the snare mics, the channel for a tom, -1 for OH/rooms
+    static int ownerChannel (int articulation);       // the master close mic of a drum
+    static juce::String micsLinkId (int master);      // "" when the group has a single mic
+    static juce::String roomsLinkId (int master);
+    /** The channel whose envelope parameters this channel uses now (itself, or its linked master). */
+    int envSourceChannel (int channel) const;
+
     /** RTA: choose which channel (or masterFxIndex, or -1 for none) feeds the analyzer,
         and read the samples collected since the last call (message thread). */
     void setAnalyzerTarget (int target);
@@ -135,6 +144,7 @@ private:
         double releaseAt = -1.0;   // seconds since the hit when the note-off arrived (ADSR release)
         double pitch = 1.0;
         std::array<double, sad::NumChannels> chRatio {};   // tune of each channel when it was hit
+        int owner = -1;             // the drum's main close mic: OH and rooms follow its tune (and envelope when linked)
         double endPos = 0.0;        // tune of the drum when it was hit
         juce::uint32 startedAt = 0;
         bool releasing = false;
@@ -236,7 +246,9 @@ private:
     std::array<juce::AudioBuffer<float>, sad::NumGroupBuses> busBuffers;
     std::array<float, sad::NumGroupBuses> lastBusGainL {}, lastBusGainR {};
     std::array<std::atomic<float>, sad::NumGroupBuses> busMeters {};
-    std::array<sad::EnvSettings, sad::NumChannels> envCache;   // audio thread, refreshed each block
+    std::array<sad::EnvSettings, sad::NumChannels> envCache;   // audio thread, refreshed each block (already resolved through the mic links)
+    std::array<bool, sad::NumChannels> roomsLinked {};          // by master channel, refreshed each block
+    std::array<std::atomic<float>*, sad::NumChannels> micsLinkParams {}, roomsLinkParams {};
 
     void routeTo (juce::AudioBuffer<float>& out, int outputIndex, const juce::AudioBuffer<float>& src, int numSamples);
     void applyStripGain (juce::AudioBuffer<float>& b, int numSamples, const ChannelParams& p, bool audible, float& lastL, float& lastR);

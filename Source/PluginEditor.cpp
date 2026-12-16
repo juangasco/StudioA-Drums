@@ -669,6 +669,18 @@ FxPanel::FxPanel (GCODrumsProcessor& p) : proc (p), curve (p), samplesPage (p), 
     for (size_t i = 0; i < limKnobs.size(); ++i) setupKnob (limKnobs[i], limNames[i]);
 
     envOn.onClick = [this] { envView.repaint(); };
+    for (auto* b : { &linkMics, &linkRooms })
+    {
+        b->setClickingTogglesState (true);
+        b->setColour (juce::TextButton::buttonOnColourId, colours::close.withAlpha (0.45f));
+        addChildComponent (*b);
+    }
+    linkMics.setTooltip ("The mics of this drum share one envelope: the first mic's (Kick In / Snare Top)");
+    linkRooms.setTooltip ("This drum's hits on the OH and rooms also get its envelope (to cut their tails too)");
+    linkMics.onClick = [this] { attachEnvelope(); envView.repaint(); };
+    envLinkNote.setFont (juce::FontOptions (11.0f));
+    envLinkNote.setColour (juce::Label::textColourId, colours::close);
+    addChildComponent (envLinkNote);
     addAndMakeVisible (envView);
     const char* envNames[] = { "ATTACK", "DECAY", "SUSTAIN", "RELEASE" };
     for (size_t i = 0; i < envKnobs.size(); ++i)
@@ -679,6 +691,34 @@ FxPanel::FxPanel (GCODrumsProcessor& p) : proc (p), curve (p), samplesPage (p), 
 
     eqOn.onClick = [this] { curve.repaint(); };
     setChannel (0);
+}
+
+void FxPanel::attachEnvelope()
+{
+    const bool isMic = channel >= 0 && channel < sad::NumChannels;
+    const int src = isMic ? proc.envSourceChannel (channel) : -1;
+    if (src == envSource)
+        return;
+    envSource = src;
+
+    envOnAtt.reset();
+    for (auto& k : envKnobs) k.attachment.reset();
+    if (src < 0)
+        return;
+    auto& state = proc.apvts;
+    const juce::String id = sad::channelId (src);
+    envOnAtt = std::make_unique<APVTS::ButtonAttachment> (state, id + "_env_on", envOn);
+    const char* envIds[] = { "_env_a", "_env_d", "_env_s", "_env_r" };
+    for (size_t i = 0; i < envKnobs.size(); ++i)
+    {
+        const juce::String pid = id + envIds[i];
+        envKnobs[i].attachment = std::make_unique<APVTS::SliderAttachment> (state, pid, envKnobs[i].slider);
+        if (auto* param = dynamic_cast<juce::RangedAudioParameter*> (state.getParameter (pid)))
+            envKnobs[i].slider.setDoubleClickReturnValue (true, param->convertFrom0to1 (param->getDefaultValue()));
+    }
+    envView.setChannel (src);
+    envLinkNote.setText (src != channel ? "Linked: " + juce::String (sad::channelName (src)) + "'s envelope" : juce::String(),
+                         juce::dontSendNotification);
 }
 
 void FxPanel::setTarget (int c, bool edit)
@@ -742,6 +782,10 @@ void FxPanel::updateVisibility()
     for (auto& k : limKnobs) { k.slider.setVisible (p2 && isMasterTarget); k.caption.setVisible (p2 && isMasterTarget); }
 
     const bool p5 = edit && hasEnv;
+    const int master = GCODrumsProcessor::linkGroupMaster (channel);
+    linkMics.setVisible (p5 && master >= 0 && GCODrumsProcessor::micsLinkId (master).isNotEmpty());
+    linkRooms.setVisible (p5 && master >= 0);
+    envLinkNote.setVisible (p5);
     envOn.setVisible (p5);
     envView.setVisible (p5);
     for (auto& k : envKnobs) { k.slider.setVisible (p5); k.caption.setVisible (p5); }
@@ -823,15 +867,23 @@ void FxPanel::setChannel (int c)
         attachSlider (limKnobs[2], "master_lim_rel");
     }
 
-    envOnAtt.reset();
-    for (auto& k : envKnobs) k.attachment.reset();
+    envSource = -1;
+    linkMicsAtt.reset();
+    linkRoomsAtt.reset();
     if (hasEnv)
     {
-        attachButton (envOnAtt, envOn, id + "_env_on");
-        const char* envIds[] = { "_env_a", "_env_d", "_env_s", "_env_r" };
-        for (size_t i = 0; i < envKnobs.size(); ++i) attachSlider (envKnobs[i], id + envIds[i]);
-        envView.setChannel (c);
+        const int m = GCODrumsProcessor::linkGroupMaster (c);
+        if (m >= 0)
+        {
+            if (GCODrumsProcessor::micsLinkId (m).isNotEmpty())
+            {
+                linkMics.setButtonText (m == sad::KickIn ? "LINK KICK MICS" : "LINK SNARE MICS");
+                attachButton (linkMicsAtt, linkMics, GCODrumsProcessor::micsLinkId (m));
+            }
+            attachButton (linkRoomsAtt, linkRooms, GCODrumsProcessor::roomsLinkId (m));
+        }
     }
+    attachEnvelope();
 
     // PITCH page: the tune of this channel
     pitchKnobs.clear();
@@ -893,6 +945,8 @@ void FxPanel::timerCallback()
     if (! isVisible() || channel < 0)
         return;
 
+    if (editMode)
+        attachEnvelope();   // the mic link may have changed (preset, automation)
     curve.updateAnalyzer();
     if (page == 0)
         curve.repaint();
@@ -1019,7 +1073,17 @@ void FxPanel::resized()
             placeKnob (*k, pitch.removeFromTop (100).withSizeKeepingCentre (80, 100));
 
         auto env = envArea;
-        envOn.setBounds (env.removeFromTop (26).removeFromLeft (100).reduced (0, 2));
+        auto envHeader = env.removeFromTop (26);
+        envOn.setBounds (envHeader.removeFromLeft (100).reduced (0, 2));
+        envHeader.removeFromLeft (8);
+        if (linkMics.isVisible())
+        {
+            linkMics.setBounds (envHeader.removeFromLeft (128).reduced (0, 2));
+            envHeader.removeFromLeft (6);
+        }
+        if (linkRooms.isVisible())
+            linkRooms.setBounds (envHeader.removeFromLeft (136).reduced (0, 2));
+        envLinkNote.setBounds (envArea.getX(), envArea.getBottom() - 18, envArea.getWidth(), 18);
         env.removeFromTop (4);
         envView.setBounds (env.removeFromTop (50));
         env.removeFromTop (6);
