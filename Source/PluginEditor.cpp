@@ -1256,7 +1256,7 @@ void SamplesPage::layoutCells()
             cell.area = juce::Rectangle<int> (gridArea.getX() + labelW + rr * colW, gridArea.getY() + l * rowH, colW, rowH).reduced (3, 2);
             cell.file = cell.available ? proc.getCellSample (channel, art, l, rr) : juce::File();
             cell.empty = cell.available && proc.isCellEmpty (channel, art, l, rr);
-            cell.clearArea = cell.changed() ? cell.area.withLeft (cell.area.getRight() - cell.area.getHeight()).reduced (4)
+            cell.clearArea = ! cell.empty ? cell.area.withLeft (cell.area.getRight() - cell.area.getHeight()).reduced (4)
                                             : juce::Rectangle<int>();
             cells.push_back (cell);
         }
@@ -1281,7 +1281,7 @@ void SamplesPage::paint (juce::Graphics& g)
     g.setFont (juce::FontOptions (12.0f));
     g.setColour (colours::dim);
     g.setFont (juce::FontOptions (11.0f));
-    g.drawFittedText ("Click: choose a file (or drop files).  Right-click: empty.  X: back to the plugin's sample.  "
+    g.drawFittedText ("Click: choose a file (or drop files).  X or right-click: empty.  Reset all: the plugin's samples.  "
                       "Cmd/Ctrl-click a slot, then another (or Cmd/Ctrl-drag): copy.",
                       helpArea, juce::Justification::centredLeft, 2);
 
@@ -1343,9 +1343,20 @@ void SamplesPage::paint (juce::Graphics& g)
         }
 
         auto textArea = cell.area.reduced (8, 0);
+        if (! cell.clearArea.isEmpty())
+        {
+            // X: empty the slot
+            textArea.setRight (cell.clearArea.getX() - 4);
+            auto x = cell.clearArea.toFloat();
+            g.setColour (juce::Colours::black.withAlpha (0.35f));
+            g.fillRoundedRectangle (x, 3.0f);
+            g.setColour (replaced ? colours::text : colours::dim);
+            const auto c = x.reduced (x.getWidth() * 0.28f);
+            g.drawLine (c.getX(), c.getY(), c.getRight(), c.getBottom(), 1.6f);
+            g.drawLine (c.getRight(), c.getY(), c.getX(), c.getBottom(), 1.6f);
+        }
         if (replaced)
         {
-            textArea.setRight (cell.clearArea.getX() - 4);
             g.setFont (juce::FontOptions (11.5f));
             if (cell.empty)
             {
@@ -1358,15 +1369,6 @@ void SamplesPage::paint (juce::Graphics& g)
                 g.setColour (missing ? juce::Colour (0xffe0453a) : colours::text);
                 g.drawText ((missing ? "missing: " : "") + cell.file.getFileName(), textArea, juce::Justification::centredLeft, true);
             }
-
-            // X: back to the library sample
-            auto x = cell.clearArea.toFloat();
-            g.setColour (juce::Colours::black.withAlpha (0.35f));
-            g.fillRoundedRectangle (x, 3.0f);
-            g.setColour (colours::text);
-            const auto c = x.reduced (x.getWidth() * 0.28f);
-            g.drawLine (c.getX(), c.getY(), c.getRight(), c.getBottom(), 1.6f);
-            g.drawLine (c.getRight(), c.getY(), c.getX(), c.getBottom(), 1.6f);
         }
         else
         {
@@ -1405,9 +1407,9 @@ void SamplesPage::mouseMove (const juce::MouseEvent& e)
         else
         {
             const auto& cell = cells[(size_t) i];
-            setTooltip (cell.empty ? juce::String ("Empty: nothing plays on this channel. X: back to the plugin's sample")
-                        : cell.file != juce::File() ? cell.file.getFullPathName() + "\nX: back to the plugin's sample"
-                                                    : juce::String ("The plugin's sample. Click or drop a file to replace it, right-click to empty it."));
+            setTooltip (cell.empty ? juce::String ("Empty: nothing plays on this channel. Click or drop a file to load one.")
+                        : cell.file != juce::File() ? cell.file.getFullPathName() + "\nX or right-click: empty"
+                                                    : juce::String ("The plugin's sample. Click or drop a file to replace it. X or right-click: empty."));
         }
         repaint();
     }
@@ -1484,7 +1486,7 @@ void SamplesPage::mouseDown (const juce::MouseEvent& e)
 
     if (cell.clearArea.contains (e.getPosition()))
     {
-        proc.setCellSample (channel, art, cell.layer, cell.rr, {});
+        proc.setCellEmpty (channel, art, cell.layer, cell.rr);   // X: empty
         return;
     }
 
