@@ -1,5 +1,7 @@
 #pragma once
 
+#include <map>
+
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <array>
 #include <atomic>
@@ -67,6 +69,8 @@ public:
 
     /** Round robins of each velocity layer found in the library files (before the overrides). */
     std::array<std::vector<int>, NumArticulations> grid;
+    /** The library file of each cell: { articulation, channel, layer, round robin } -> file. */
+    std::map<std::array<int, 4>, juce::File> sourceFiles;
 
     juce::String summary() const;
 

@@ -113,6 +113,7 @@ std::unique_ptr<Library> Library::load (const juce::File& root, const std::vecto
     {
         if (e.layer < 0 || e.rr < 0)
             continue;
+        lib->sourceFiles[{ e.art, e.ch, e.layer, e.rr }] = e.file;
         auto& g = lib->grid[(size_t) e.art];
         if ((int) g.size() <= e.layer) g.resize ((size_t) e.layer + 1, 0);
         g[(size_t) e.layer] = juce::jmax (g[(size_t) e.layer], e.rr + 1);

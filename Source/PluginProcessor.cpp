@@ -33,6 +33,7 @@ public:
                  << (lib->warnings.size() > 1 ? " (+" + juce::String (lib->warnings.size() - 1) + " more)" : juce::String());
 
         const auto grid = lib->grid;
+        const auto files = lib->sourceFiles;
         auto* raw = lib.get();
         {
             const juce::ScopedLock sl (owner.ownedLock);
@@ -44,6 +45,7 @@ public:
             const juce::ScopedLock sl (owner.statusLock);
             owner.status = text;
             owner.libraryGrid = grid;
+            owner.libraryFiles = files;
         }
         owner.samplesRevision.fetch_add (1);
         owner.loading = false;
@@ -59,13 +61,14 @@ private:
 //==============================================================================
 juce::AudioProcessor::BusesProperties GCODrumsProcessor::makeBuses()
 {
+    // 34 outputs, all on by default: Main 1-2, then each channel (Kick In 3-4, ...), then the buses
     auto buses = BusesProperties()
                      .withOutput ("Main", juce::AudioChannelSet::stereo(), true);
 
     for (int c = 0; c < NumChannels; ++c)
-        buses = buses.withOutput (channelName (c), juce::AudioChannelSet::stereo(), false);
+        buses = buses.withOutput (channelName (c), juce::AudioChannelSet::stereo(), true);
     for (int b = 0; b < NumGroupBuses; ++b)
-        buses = buses.withOutput (groupBusName (b), juce::AudioChannelSet::stereo(), false);
+        buses = buses.withOutput (groupBusName (b), juce::AudioChannelSet::stereo(), true);
     for (int t = 0; t < numTriggerInputs; ++t)
         buses = buses.withInput ("Trigger " + juce::String (t + 1) + " " + triggerInputName (t), juce::AudioChannelSet::stereo(), false);
 
@@ -74,11 +77,13 @@ juce::AudioProcessor::BusesProperties GCODrumsProcessor::makeBuses()
 
 juce::StringArray GCODrumsProcessor::outputChoices()
 {
-    juce::StringArray choices { "Main" };
+    // output pairs: Main 1-2, then Kick In 3-4, ...
+    auto pair = [] (int bus) { return juce::String (bus * 2 + 1) + "-" + juce::String (bus * 2 + 2); };
+    juce::StringArray choices { "Main" };   // 1-2
     for (int c = 0; c < NumChannels; ++c)
-        choices.add ("Out " + juce::String (c + 2) + " " + channelName (c));
+        choices.add ("Out " + pair (c + 1) + " " + channelName (c));
     for (int b = 0; b < NumGroupBuses; ++b)
-        choices.add ("Out " + juce::String (NumChannels + 2 + b) + " " + groupBusName (b));
+        choices.add ("Out " + pair (NumChannels + 1 + b) + " " + groupBusName (b));
     return choices;
 }
 
@@ -1223,6 +1228,13 @@ juce::String GCODrumsProcessor::sampleOverridesKey (const juce::ValueTree& state
 {
     const auto tree = state.getChildWithName (samplesTreeId);
     return tree.isValid() ? tree.toXmlString() : juce::String();
+}
+
+juce::File GCODrumsProcessor::getLibraryFile (int ch, int art, int layer, int rr) const
+{
+    const juce::ScopedLock sl (statusLock);
+    const auto it = libraryFiles.find ({ art, ch, layer, rr });
+    return it != libraryFiles.end() ? it->second : juce::File();
 }
 
 std::vector<int> GCODrumsProcessor::getLibraryGrid (int art) const

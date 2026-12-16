@@ -95,10 +95,11 @@ public:
     void resized() override;
 
     /** Lights the FX button when EQ/comp is on; shows it pressed while its panel is open. */
-    void refreshFx (bool panelOpenHere);
+    void refreshFx (bool fxOpenHere, bool editOpenHere = false, bool hasOwnSamples = false);
 
     LevelMeter meter;
     std::function<void (int)> onFx;
+    std::function<void (int)> onEdit;   // mic channels only: samples, tune, envelope
 
 private:
     const int channel;
@@ -107,7 +108,7 @@ private:
     juce::ComboBox output;
     juce::Slider pan, fader;
     juce::TextButton mute { "M" }, solo { "S" }, phase { juce::String::fromUTF8 ("\xc3\x98") };
-    juce::TextButton fxButton { "FX" };
+    juce::TextButton fxButton { "FX" }, editButton { "EDIT" };
     std::atomic<float>* eqOnParam = nullptr;
     std::atomic<float>* compOnParam = nullptr;
     std::atomic<float>* envOnParam = nullptr;
@@ -187,6 +188,8 @@ public:
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
 
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void fileDragMove (const juce::StringArray&, int x, int y) override;
@@ -217,7 +220,11 @@ private:
     std::vector<int> grid;           // round robins per velocity layer of the chosen drum
     std::vector<Cell> cells;
     juce::ComboBox body;
-    juce::TextButton resetDrum { "Reset this drum" };
+    juce::TextButton resetDrum { "Clear drum" }, clearAll { "Clear all slots" };
+    void copyCell (int from, int to);
+    juce::File fileOf (const Cell&) const;   // the cell's own file, or the library's
+    int copySource = -1;                     // Cmd-click: the slot to copy from
+    bool copyDragging = false;
     juce::Rectangle<int> gridArea, headerArea, helpArea;
     int hover = -1, dropTarget = -1, lastRevision = -1, selectedIndex = 0;
     juce::String lastKey;
@@ -240,6 +247,9 @@ public:
     FxPanel (GCODrumsProcessor&);
     ~FxPanel() override;
     void setChannel (int channel);   // a mixer channel or GCODrumsProcessor::masterFxIndex
+    /** FX: EQ/COMP and DRIVE/TRANSIENT (any strip). Edit: SAMPLES, PITCH and ENVELOPE (mic channels). */
+    void setTarget (int channel, bool edit);
+    bool isEditMode() const { return editMode; }
     void visibilityChanged() override;
     int getChannel() const { return channel; }
 
@@ -275,7 +285,9 @@ private:
 
     // Page 2: drive, transient designer, and the envelope (mic channels) or the limiter (master)
     int page = 0;
-    juce::TextButton page1 { "EQ / COMP" }, page2 { "DRIVE / TRANSIENT" }, page3 { "PITCH" }, page4 { "SAMPLES" };
+    juce::TextButton page1 { "EQ / COMP" }, page2 { "DRIVE / TRANSIENT" }, page3 { "PITCH" }, page4 { "SAMPLES" }, page5 { "ENVELOPE" };
+    bool editMode = false;
+    void updateTitle();
     SamplesPage samplesPage;
     juce::OwnedArray<FxKnob> pitchKnobs;   // one per drum recorded on this channel
     juce::Rectangle<int> pitchArea;
@@ -343,6 +355,9 @@ private:
     void timerCallback() override;
     void chooseFolder();
     void toggleFx (int channel);
+    void toggleEdit (int channel);
+    std::array<bool, sad::NumChannels> ownSamples {};
+    int samplesRevisionSeen = -1, ownSamplesCheck = 0;
 
     GCODrumsProcessor& proc;
     sadui::GcoLookAndFeel lnf;

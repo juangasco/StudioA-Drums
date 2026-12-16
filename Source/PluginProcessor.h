@@ -94,6 +94,8 @@ public:
     std::vector<sad::SampleOverride> getSampleOverrides() const;
     /** Round robins of each velocity layer of a drum in the library (empty until it is loaded). */
     std::vector<int> getLibraryGrid (int articulation) const;
+    /** The library's own file for one cell (empty if the library has none). */
+    juce::File getLibraryFile (int channel, int articulation, int layer, int roundRobin) const;
     /** Changes when samples start or finish loading (the UI refreshes on it). */
     int getSamplesRevision() const { return samplesRevision.load(); }
     /** Drums a trigger input can play (one per pad), in the order of the trigger's drum menu. */
@@ -172,6 +174,7 @@ private:
     mutable juce::CriticalSection statusLock;
     juce::String status { "No samples loaded" };
     std::array<std::vector<int>, sad::NumArticulations> libraryGrid;   // under statusLock
+    std::map<std::array<int, 4>, juce::File> libraryFiles;              // under statusLock
     std::atomic<int> samplesRevision { 0 };
     static juce::String sampleOverridesKey (const juce::ValueTree& state);
     static void writeCell (juce::ValueTree samplesTree, int ch, int art, int layer, int rr, const juce::File&);

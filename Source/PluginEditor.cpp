@@ -205,24 +205,36 @@ ChannelStrip::ChannelStrip (APVTS& state, const juce::String& id, const juce::St
     eqOnParam   = state.getRawParameterValue (id + "_eq_on");
     compOnParam = state.getRawParameterValue (id + "_comp_on");
     envOnParam  = state.getRawParameterValue (id + "_env_on");   // null for buses
-    fxButton.setTooltip (envOnParam != nullptr ? "Open this channel's EQ, compressor, envelope, tune and samples"
-                                               : "Open this bus's EQ and compressor");
+    fxButton.setTooltip (envOnParam != nullptr ? "Open this channel's EQ, compressor, drive and transient"
+                                               : "Open this bus's EQ, compressor, drive and transient");
     fxButton.setColour (juce::TextButton::buttonOnColourId, colour.withAlpha (0.85f));
     fxButton.onClick = [this] { if (onFx) onFx (channel); };
     addAndMakeVisible (fxButton);
+
+    if (envOnParam != nullptr)   // the drums' own channels (not the buses)
+    {
+        editButton.setTooltip ("Edit this channel's samples, tune and envelope");
+        editButton.setColour (juce::TextButton::buttonOnColourId, colour.withAlpha (0.85f));
+        editButton.onClick = [this] { if (onEdit) onEdit (channel); };
+        addAndMakeVisible (editButton);
+    }
 }
 
-void ChannelStrip::refreshFx (bool panelOpenHere)
+void ChannelStrip::refreshFx (bool fxOpenHere, bool editOpenHere, bool hasOwnSamples)
 {
-    const bool active = eqOnParam->load() > 0.5f || compOnParam->load() > 0.5f
-                     || (envOnParam != nullptr && envOnParam->load() > 0.5f);
-    fxButton.setToggleState (panelOpenHere, juce::dontSendNotification);
-    const auto text = active ? colour.brighter (0.4f) : colours::dim;
-    if (fxButton.findColour (juce::TextButton::textColourOffId) != text)
+    auto show = [this] (juce::TextButton& b, bool open, bool active)
     {
-        fxButton.setColour (juce::TextButton::textColourOffId, text);
-        fxButton.setColour (juce::TextButton::buttonColourId, active ? colour.withAlpha (0.22f) : juce::Colour (0xff2a2e34));
-    }
+        b.setToggleState (open, juce::dontSendNotification);
+        const auto text = active ? colour.brighter (0.4f) : colours::dim;
+        if (b.findColour (juce::TextButton::textColourOffId) != text)
+        {
+            b.setColour (juce::TextButton::textColourOffId, text);
+            b.setColour (juce::TextButton::buttonColourId, active ? colour.withAlpha (0.22f) : juce::Colour (0xff2a2e34));
+        }
+    };
+    show (fxButton, fxOpenHere, eqOnParam->load() > 0.5f || compOnParam->load() > 0.5f);
+    if (envOnParam != nullptr)
+        show (editButton, editOpenHere, envOnParam->load() > 0.5f || hasOwnSamples);
 }
 
 void ChannelStrip::paint (juce::Graphics& g)
@@ -251,6 +263,8 @@ void ChannelStrip::resized()
     phase.setBounds (buttons.reduced (1, 0));
     r.removeFromTop (4);
     fxButton.setBounds (r.removeFromTop (22).reduced (1, 0));
+    r.removeFromTop (3);
+    editButton.setBounds (r.removeFromTop (22).reduced (1, 0));   // an empty space on buses, so the faders line up
     r.removeFromTop (6);
 
     auto meterArea = r.removeFromRight (10);
@@ -567,7 +581,7 @@ FxPanel::FxPanel (GCODrumsProcessor& p) : proc (p), curve (p), samplesPage (p), 
     closeButton.onClick = [this] { if (onClose) onClose(); };
     addAndMakeVisible (closeButton);
 
-    for (auto* b : { &page1, &page2, &page3, &page4 })
+    for (auto* b : { &page1, &page2, &page3, &page4, &page5 })
     {
         b->setClickingTogglesState (false);
         b->setColour (juce::TextButton::buttonOnColourId, colours::close.withAlpha (0.35f));
@@ -578,6 +592,8 @@ FxPanel::FxPanel (GCODrumsProcessor& p) : proc (p), curve (p), samplesPage (p), 
     page3.onClick = [this] { setPage (2); };
     page3.setTooltip ("Tune of this channel (+/-12 semitones)");
     page4.onClick = [this] { setPage (3); };
+    page5.onClick = [this] { setPage (4); };
+    page5.setTooltip ("ADSR envelope of this channel's samples");
     page4.setTooltip ("Other samples for this channel: any file per velocity layer and round robin");
     addChildComponent (samplesPage);
 
@@ -665,6 +681,25 @@ FxPanel::FxPanel (GCODrumsProcessor& p) : proc (p), curve (p), samplesPage (p), 
     setChannel (0);
 }
 
+void FxPanel::setTarget (int c, bool edit)
+{
+    if (edit != editMode || channel < 0)
+    {
+        editMode = edit;
+        page = edit ? 3 : 0;   // Edit opens on SAMPLES, FX on EQ / COMP
+    }
+    setChannel (c);
+    updateTitle();
+    updateVisibility();
+    resized();
+    repaint();
+}
+
+void FxPanel::updateTitle()
+{
+    title.setText (title.getName() + (editMode ? "  -  Edit" : ""), juce::dontSendNotification);
+}
+
 void FxPanel::setPage (int p)
 {
     page = p;
@@ -680,7 +715,11 @@ void FxPanel::updateVisibility()
     page2.setToggleState (p2, juce::dontSendNotification);
     page3.setToggleState (p3, juce::dontSendNotification);
     page4.setToggleState (p4, juce::dontSendNotification);
-    page4.setVisible (hasEnv);   // mic channels only
+    page5.setToggleState (page == 4, juce::dontSendNotification);
+    page1.setVisible (! editMode);
+    page2.setVisible (! editMode);
+    for (auto* b : { &page3, &page4, &page5 })
+        b->setVisible (editMode);
     samplesPage.setVisible (p4);
     for (auto* k : pitchKnobs) { k->slider.setVisible (p3); k->caption.setVisible (p3); }
 
@@ -700,9 +739,10 @@ void FxPanel::updateVisibility()
     limOn.setVisible (p2 && isMasterTarget);
     for (auto& k : limKnobs) { k.slider.setVisible (p2 && isMasterTarget); k.caption.setVisible (p2 && isMasterTarget); }
 
-    envOn.setVisible (p2 && hasEnv);
-    envView.setVisible (p2 && hasEnv);
-    for (auto& k : envKnobs) { k.slider.setVisible (p2 && hasEnv); k.caption.setVisible (p2 && hasEnv); }
+    const bool p5 = page == 4 && hasEnv;
+    envOn.setVisible (p5);
+    envView.setVisible (p5);
+    for (auto& k : envKnobs) { k.slider.setVisible (p5); k.caption.setVisible (p5); }
 }
 
 void FxPanel::setChannel (int c)
@@ -718,10 +758,14 @@ void FxPanel::setChannel (int c)
     const juce::String name = isMaster ? juce::String ("Master") : isBus ? juce::String (sad::groupBusName (bus)) : juce::String (sad::channelName (c));
     hasEnv = ! isMaster && ! isBus;   // the envelope shapes samples, so only mic channels have it
     isMasterTarget = isMaster;
-    title.setText (name, juce::dontSendNotification);
-    page2.setButtonText (hasEnv ? "DRIVE / TRANSIENT / ENV" : isMaster ? "DRIVE / TRANSIENT / LIMITER" : "DRIVE / TRANSIENT");
-    if (! hasEnv && page == 3)
-        page = 0;   // buses and the master have no samples
+    title.setName (name);
+    updateTitle();
+    page2.setButtonText (isMaster ? "DRIVE / TRANSIENT / LIMITER" : "DRIVE / TRANSIENT");
+    if (! hasEnv && editMode)
+    {
+        editMode = false;   // buses and the master have no Edit
+        page = 0;
+    }
     if (hasEnv)
         samplesPage.setChannel (c);
 
@@ -911,14 +955,14 @@ void FxPanel::paint (juce::Graphics& g)
     g.drawRoundedRectangle (r.reduced (0.5f), 8.0f, 1.2f);
 
     g.setColour (colours::panelEdge);
-    if (page == 3)
+    if (page == 3 || page == 4)
     {
     }
     else if (page == 2)
     {
         g.setColour (colours::dim);
         g.setFont (juce::FontOptions (12.0f));
-        g.drawText (pitchKnobs.isEmpty() ? "Tune is set on each channel: open the FX of a channel." : "Tune of this channel. Tuning the mics of a drum differently changes how they sum (phase).",
+        g.drawText (pitchKnobs.isEmpty() ? "Tune is set on each channel: open the EDIT of a channel." : "Tune of this channel. Tuning the mics of a drum differently changes how they sum (phase).",
                     pitchArea.removeFromTop (24), juce::Justification::centredLeft);
     }
     else if (page == 0)
@@ -929,9 +973,8 @@ void FxPanel::paint (juce::Graphics& g)
     else
     {
         g.fillRect (trArea.getX() - 14, trArea.getY(), 1, trArea.getHeight());
-        const auto third = hasEnv ? envArea : limArea;
-        if (! third.isEmpty())
-            g.fillRect (third.getX() - 14, third.getY(), 1, third.getHeight());
+        if (! limArea.isEmpty())
+            g.fillRect (limArea.getX() - 14, limArea.getY(), 1, limArea.getHeight());
         if (isMasterTarget)
             drawGrMeter (g, limGrArea, limGrBar, limGrHold);
     }
@@ -943,16 +986,20 @@ void FxPanel::resized()
     auto top = r.removeFromTop (28);
     closeButton.setBounds (top.removeFromRight (70).reduced (0, 2));
     top.removeFromRight (16);
-    if (page4.isVisible())
+    if (editMode)
     {
-        page4.setBounds (top.removeFromRight (90).reduced (0, 2));
+        page5.setBounds (top.removeFromRight (100).reduced (0, 2));
         top.removeFromRight (6);
+        page3.setBounds (top.removeFromRight (80).reduced (0, 2));
+        top.removeFromRight (6);
+        page4.setBounds (top.removeFromRight (90).reduced (0, 2));
     }
-    page3.setBounds (top.removeFromRight (80).reduced (0, 2));
-    top.removeFromRight (6);
-    page2.setBounds (top.removeFromRight (230).reduced (0, 2));
-    top.removeFromRight (6);
-    page1.setBounds (top.removeFromRight (120).reduced (0, 2));
+    else
+    {
+        page2.setBounds (top.removeFromRight (230).reduced (0, 2));
+        top.removeFromRight (6);
+        page1.setBounds (top.removeFromRight (120).reduced (0, 2));
+    }
     title.setBounds (top);
     r.removeFromTop (6);
 
@@ -965,7 +1012,21 @@ void FxPanel::resized()
     auto row = [&] (juce::Rectangle<int> col, int n) { return col.withHeight (rowH).withY (col.getY() + n * rowH).reduced (4, 2); };
 
     const int total = r.getWidth();
-    if (page == 3)
+    if (page == 4)
+    {
+        // Envelope: toggle, the curve, then ATTACK DECAY SUSTAIN RELEASE
+        envArea = hasEnv ? r.withWidth (juce::jmin (r.getWidth(), 620)) : juce::Rectangle<int>();
+        auto env = envArea;
+        auto envHeader = env.removeFromTop (28);
+        envOn.setBounds (envHeader.removeFromLeft (70).reduced (0, 3));
+        envView.setBounds (env.removeFromTop (juce::jmin (90, env.getHeight() / 3)).reduced (0, 2));
+        env.removeFromTop (6);
+        const int ew = env.getWidth() / 4, eh = env.getHeight();
+        for (int i = 0; i < 4; ++i)
+            placeKnob (envKnobs[(size_t) i], juce::Rectangle<int> (env.getX() + i * ew, env.getY(), ew, eh).reduced (2, 0)
+                                                 .withSizeKeepingCentre (juce::jmin (ew - 4, 96), juce::jmin (eh, 110)));
+    }
+    else if (page == 3)
     {
         samplesPage.setBounds (r);
     }
@@ -1024,12 +1085,11 @@ void FxPanel::resized()
     }
     else
     {
-        const bool third = hasEnv || isMasterTarget;
+        const bool third = isMasterTarget;
         satArea = r.removeFromLeft (juce::roundToInt (total * (third ? 0.36f : 0.55f)));
         r.removeFromLeft (28);
         trArea = r.removeFromLeft (juce::roundToInt (total * (third ? 0.24f : 0.40f)));
         r.removeFromLeft (28);
-        envArea = hasEnv ? r : juce::Rectangle<int>();
         limArea = isMasterTarget ? r : juce::Rectangle<int>();
 
         // Drive: toggle + type, then DRIVE MIX OUTPUT
@@ -1052,18 +1112,6 @@ void FxPanel::resized()
             placeKnob (trKnobs[(size_t) i], juce::Rectangle<int> (tr.getX() + i * tw, tr.getY(), tw, tr.getHeight())
                                                 .withSizeKeepingCentre (juce::jmin (tw - 4, 100), juce::jmin (tr.getHeight(), 120)));
 
-        if (hasEnv)
-        {
-            auto env = envArea;
-            auto envHeader = env.removeFromTop (28);
-            envOn.setBounds (envHeader.removeFromLeft (70).reduced (0, 3));
-            envView.setBounds (env.removeFromTop (juce::jmin (60, env.getHeight() / 4)).reduced (0, 2));
-            env.removeFromTop (4);
-            const int ew = env.getWidth() / 4, eh = env.getHeight();
-            for (int i = 0; i < 4; ++i)
-                placeKnob (envKnobs[(size_t) i], juce::Rectangle<int> (env.getX() + i * ew, env.getY(), ew, eh).reduced (2, 0)
-                                                     .withSizeKeepingCentre (juce::jmin (ew - 4, 84), juce::jmin (eh, 100)));
-        }
         if (isMasterTarget)
         {
             auto lim = limArea;
@@ -1083,16 +1131,24 @@ void FxPanel::resized()
 SamplesPage::SamplesPage (GCODrumsProcessor& p) : proc (p)
 {
     body.setTooltip ("Drum whose samples this channel plays");
-    body.onChange = [this] { refresh(); };
+    body.onChange = [this] { copySource = -1; refresh(); };
     addAndMakeVisible (body);
 
-    resetDrum.setTooltip ("Put the library samples back in every cell of this drum");
+    resetDrum.setTooltip ("Put the library samples back in every slot of this drum");
     resetDrum.onClick = [this]
     {
         if (channel >= 0 && currentDrum() >= 0)
             proc.clearCellSamples (channel, currentDrum());
     };
     addAndMakeVisible (resetDrum);
+
+    clearAll.setTooltip ("Put the library samples back in every slot of this channel (all its drums)");
+    clearAll.onClick = [this]
+    {
+        if (channel >= 0)
+            proc.clearCellSamples (channel, -1);
+    };
+    addAndMakeVisible (clearAll);
 }
 
 SamplesPage::~SamplesPage()
@@ -1119,6 +1175,7 @@ void SamplesPage::setChannel (int c)
             id = (int) i + 1;
     body.setSelectedId (id, juce::dontSendNotification);
     selectedIndex = id - 1;
+    copySource = -1;
     lastRevision = -1;
     refresh();
     startTimerHz (4);
@@ -1215,8 +1272,9 @@ void SamplesPage::paint (juce::Graphics& g)
     const int art = currentDrum();
     g.setFont (juce::FontOptions (12.0f));
     g.setColour (colours::dim);
-    g.drawText ("Any audio file per cell: click to choose one or drop it on the cell. X puts the library sample back. "
-                "Saved with the session and in presets.", helpArea, juce::Justification::centredLeft);
+    g.drawText ("Click a slot to choose a file, or drop files on it. Right-click or X: back to the library sample. "
+                "Cmd/Ctrl-click a slot, then Cmd/Ctrl-click another (or Cmd/Ctrl-drag) to copy it. Saved with the session and in presets.",
+                helpArea, juce::Justification::centredLeft);
 
     if (art < 0)
         return;
@@ -1263,11 +1321,17 @@ void SamplesPage::paint (juce::Graphics& g)
             continue;
         }
 
-        const bool hot = index == hover || index == dropTarget;
+        const bool hot = index == hover || index == dropTarget || index == copySource;
         g.setColour (replaced ? colours::close.withAlpha (hot ? 0.35f : 0.22f) : juce::Colour (hot ? 0xff30353c : 0xff22262b));
         g.fillRoundedRectangle (r, 4.0f);
-        g.setColour (index == dropTarget ? colours::close : replaced ? colours::close.withAlpha (0.7f) : colours::panelEdge);
-        g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, index == dropTarget ? 2.0f : 1.0f);
+        g.setColour (index == dropTarget || index == copySource ? colours::close : replaced ? colours::close.withAlpha (0.7f) : colours::panelEdge);
+        g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, index == dropTarget || index == copySource ? 2.0f : 1.0f);
+        if (index == copySource)
+        {
+            g.setColour (colours::close);
+            g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+            g.drawText ("COPY", cell.area.reduced (6, 0), juce::Justification::centredRight);
+        }
 
         auto textArea = cell.area.reduced (8, 0);
         if (replaced)
@@ -1302,7 +1366,9 @@ void SamplesPage::resized()
     auto top = r.removeFromTop (28);
     body.setBounds (top.removeFromLeft (260).reduced (0, 2));
     top.removeFromLeft (10);
-    resetDrum.setBounds (top.removeFromLeft (140).reduced (0, 2));
+    resetDrum.setBounds (top.removeFromLeft (110).reduced (0, 2));
+    top.removeFromLeft (6);
+    clearAll.setBounds (top.removeFromLeft (130).reduced (0, 2));
     helpArea = r.removeFromBottom (20);
     r.removeFromTop (6);
     headerArea = r.removeFromTop (16);
@@ -1335,13 +1401,62 @@ void SamplesPage::mouseExit (const juce::MouseEvent&)
     repaint();
 }
 
+juce::File SamplesPage::fileOf (const Cell& cell) const
+{
+    if (cell.file != juce::File())
+        return cell.file;
+    return proc.getLibraryFile (channel, currentDrum(), cell.layer, cell.rr);
+}
+
+void SamplesPage::copyCell (int from, int to)
+{
+    const int art = currentDrum();
+    if (from < 0 || to < 0 || from == to || art < 0)
+        return;
+    const auto f = fileOf (cells[(size_t) from]);
+    if (f.existsAsFile())
+        proc.setCellSample (channel, art, cells[(size_t) to].layer, cells[(size_t) to].rr, f);
+}
+
 void SamplesPage::mouseDown (const juce::MouseEvent& e)
 {
     const int i = cellAt (e.getPosition());
     const int art = currentDrum();
+    copyDragging = false;
     if (i < 0 || art < 0)
+    {
+        if (copySource >= 0) { copySource = -1; repaint(); }
         return;
+    }
     const auto cell = cells[(size_t) i];
+
+    // right-click: clear the slot (back to the library sample)
+    if (e.mods.isPopupMenu())
+    {
+        copySource = -1;
+        if (cell.file != juce::File())
+            proc.setCellSample (channel, art, cell.layer, cell.rr, {});
+        repaint();
+        return;
+    }
+
+    // Cmd/Ctrl: copy from slot to slot (click one then another, or drag)
+    if (e.mods.isCommandDown())
+    {
+        if (copySource >= 0 && copySource != i)
+        {
+            copyCell (copySource, i);
+            copySource = -1;
+        }
+        else
+        {
+            copySource = i;
+            copyDragging = true;
+        }
+        repaint();
+        return;
+    }
+    copySource = -1;
 
     if (cell.clearArea.contains (e.getPosition()))
     {
@@ -1362,6 +1477,37 @@ void SamplesPage::mouseDown (const juce::MouseEvent& e)
             if (f.existsAsFile() && ch == channel)
                 proc.setCellSample (ch, art, cell.layer, cell.rr, f);
         });
+}
+
+void SamplesPage::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! copyDragging || copySource < 0 || ! e.mouseWasDraggedSinceMouseDown())
+        return;
+    setMouseCursor (juce::MouseCursor::CopyingCursor);
+    const int i = cellAt (e.getPosition());
+    const int target = i != copySource ? i : -1;
+    if (target != dropTarget)
+    {
+        dropTarget = target;
+        repaint();
+    }
+}
+
+void SamplesPage::mouseUp (const juce::MouseEvent& e)
+{
+    if (! copyDragging)
+        return;
+    copyDragging = false;
+    setMouseCursor (juce::MouseCursor::NormalCursor);
+    dropTarget = -1;
+    const int i = cellAt (e.getPosition());
+    if (e.mouseWasDraggedSinceMouseDown() && i >= 0 && i != copySource)
+    {
+        copyCell (copySource, i);   // Cmd-drag
+        copySource = -1;
+    }
+    // otherwise the slot stays picked: Cmd-click another one to copy it there
+    repaint();
 }
 
 bool SamplesPage::isInterestedInFileDrag (const juce::StringArray& files)
@@ -1648,7 +1794,7 @@ void MasterStrip::resized()
     name.setBounds (r.removeFromTop (20));
     r.removeFromTop (121);
     fxButton.setBounds (r.removeFromTop (22).reduced (1, 0));
-    r.removeFromTop (6);
+    r.removeFromTop (3 + 22 + 6);   // the channels' EDIT row
     auto meterArea = r.removeFromRight (12);
     meter.setBounds (meterArea.withTrimmedBottom (24).withTrimmedTop (6));
     fader.setBounds (r);
@@ -1748,7 +1894,10 @@ GCODrumsPanel::GCODrumsPanel (GCODrumsProcessor& p)
     addAndMakeVisible (master);
 
     for (auto* s : strips)
+    {
         s->onFx = [this] (int c) { toggleFx (c); };
+        s->onEdit = [this] (int c) { toggleEdit (c); };
+    }
     for (auto* s : busStrips)
         s->onFx = [this] (int c) { toggleFx (c); };
     master.onFx = [this] { toggleFx (GCODrumsProcessor::masterFxIndex); };
@@ -1970,18 +2119,28 @@ void GCODrumsPanel::timerCallback()
         }
         sampleSet.setSelectedId (proc.isOriginalSampleSet() ? 2 : 1, juce::dontSendNotification);
     }
+    // channels with their own samples light their EDIT button
+    if (proc.getSamplesRevision() != samplesRevisionSeen || ++ownSamplesCheck >= 15)
+    {
+        samplesRevisionSeen = proc.getSamplesRevision();
+        ownSamplesCheck = 0;
+        ownSamples = {};
+        for (const auto& o : proc.getSampleOverrides())
+            ownSamples[(size_t) o.channel] = true;
+    }
+    const bool fxOpen = fxPanel.isVisible() && ! fxPanel.isEditMode(), editOpen = fxPanel.isVisible() && fxPanel.isEditMode();
     for (int c = 0; c < sad::NumChannels; ++c)
     {
         strips[c]->meter.push (proc.takeChannelMeter (c));
-        strips[c]->refreshFx (fxPanel.isVisible() && fxPanel.getChannel() == c);
+        strips[c]->refreshFx (fxOpen && fxPanel.getChannel() == c, editOpen && fxPanel.getChannel() == c, ownSamples[(size_t) c]);
     }
     for (int b = 0; b < sad::NumGroupBuses; ++b)
     {
         busStrips[b]->meter.push (proc.takeBusMeter (b));
-        busStrips[b]->refreshFx (fxPanel.isVisible() && fxPanel.getChannel() == GCODrumsProcessor::busFxIndex (b));
+        busStrips[b]->refreshFx (fxOpen && fxPanel.getChannel() == GCODrumsProcessor::busFxIndex (b));
     }
     master.meter.push (proc.takeMasterMeter());
-    master.refreshFx (fxPanel.isVisible() && fxPanel.getChannel() == GCODrumsProcessor::masterFxIndex);
+    master.refreshFx (fxOpen && fxPanel.getChannel() == GCODrumsProcessor::masterFxIndex);
 
     for (auto* pad : pads)
     {
@@ -2021,12 +2180,24 @@ void GCODrumsPanel::showPage (bool trigger)
 
 void GCODrumsPanel::toggleFx (int c)
 {
-    if (fxPanel.isVisible() && fxPanel.getChannel() == c)
+    if (fxPanel.isVisible() && fxPanel.getChannel() == c && ! fxPanel.isEditMode())
     {
         fxPanel.setVisible (false);
         return;
     }
-    fxPanel.setChannel (c);
+    fxPanel.setTarget (c, false);
+    fxPanel.setVisible (true);
+    fxPanel.toFront (false);
+}
+
+void GCODrumsPanel::toggleEdit (int c)
+{
+    if (fxPanel.isVisible() && fxPanel.getChannel() == c && fxPanel.isEditMode())
+    {
+        fxPanel.setVisible (false);
+        return;
+    }
+    fxPanel.setTarget (c, true);
     fxPanel.setVisible (true);
     fxPanel.toFront (false);
 }
