@@ -1994,8 +1994,8 @@ GCODrumsPanel::GCODrumsPanel (GCODrumsProcessor& p)
             lastHits[(size_t) partner] = proc.getHitCount (partner);
             slot.push_back (pads.add (new Pad (proc, { partner }, sad::articulationName (partner), sad::articulationNote (partner), -1, colour)));
         }
-        for (auto* p : slot)
-            addAndMakeVisible (p);
+        for (auto* padComp : slot)
+            addAndMakeVisible (padComp);
         padSlots.push_back (slot);
     }
 
