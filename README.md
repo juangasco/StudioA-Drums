@@ -2,7 +2,9 @@
 
 A multi-mic drum sampler (VST3, AU, CLAP and Standalone) by GCO Studios.
 
-Current kit: **SONOR Delite - Studio A**, my own kit recorded at Metropolis Studio A. Future versions will add more sample sets per drum.
+Current kit: **SONOR Delite - Studio A**, my own kit recorded at Metropolis Studio A.
+
+**Current version: 1.4.1** (see [Version history](#version-history)). Download it from the [Releases](../../releases) page.
 
 ## The kit and the mics
 
@@ -54,12 +56,14 @@ Recorded at Metropolis Studios, Studio A.
 - **Master limiter**: input gain, ceiling and release, with 1.5 ms lookahead (the latency is reported to the host only while the limiter is on).
 - **Samples** (**EDIT** on a mic channel; the same window has the channel's pitch and envelope): replace any sample of that channel. Choose the drum, then each slot of the grid (velocity layers in rows, round robins RR1-RR3 in columns) takes any audio file: click it or drag and drop a file onto it. Press a slot's **X** or right-click it to empty it: that hit (velocity layer and round robin) is then left out of the round robin on every mic, so no hit plays with a missing mic or goes silent; a layer left with no hits plays its nearest layer. **Clear all** empties every slot of the channel and **Reset all** puts all the plugin's samples back. To copy a slot to another, Cmd-click it (Ctrl on Windows) and then Cmd-click the other one, or Cmd-drag from one to the other. Files at another sample rate are converted when they load. The slots are saved with the session and in presets.
 - **Trigger** (the **TRIGGER** tab next to the plugin name): plays the kit from audio, like a drum replacer. The plugin has 6 trigger inputs (input 1 kick, 2 snare, 3-6 toms); each one has its own drum, gate open (threshold, over a level meter) and gate close levels, retrigger time, dynamics and a **Thru** level that mixes the input itself into the main output, before the master (-inf = off). Route your drum tracks to the plugin's side-chain / extra inputs and turn the input on. Triggered hits are also sent to the MIDI output. In Logic, instruments only get one side-chain input, so only input 1 is available there.
+- **Presets**: save and load the whole mix (mixer, FX, sends, envelopes, tune and your own samples) from the menu next to the tabs.
+- **Sample sets**: when both sets are installed, the **Normalized / Original** menu next to **Samples folder...** chooses which one plays.
 
 All mics of a hit start on the same sample, so the phase between close mics, overheads and rooms is the same as in the recording.
 
 ## Samples
 
-The samples are not in this repository. The installers include them; for a manual install, get them from the [Releases](../../releases) page. They are 24-bit / 48 kHz WAV files, in two sample sets with the same files:
+The samples are not in this repository. The installers include them; for a manual install, get the samples zips from the [v.1.4.0 release](../../releases/tag/v.1.4.0) (newer releases build their installers from these). They are 24-bit / 48 kHz WAV files, in two sample sets with the same files:
 
 - **Normalized** (`GCO-Drums-Studio-A-Samples-Normalized.zip`): one gain per microphone for the whole library, so the loudest hit of each mic is at -1 dBFS. Velocity layers and the balance of each drum in the overheads and rooms are kept. The plugin is louder with this set: start with the master fader around -12 dB.
 - **Original** (`GCO-Drums-Studio-A-Samples-Original.zip`): the levels as they were recorded.
@@ -81,6 +85,13 @@ The plugin scans the folder and its subfolders for files named `PREFIX_MIC_V<lay
 | `TOM1`...`TOM4` | Toms, high to low |
 
 Mic tokens: `KICK_IN`, `KICK_OUT`, `KICK_PORT`, `SN_TOP`, `SN_BOT`, `SN_SIDE`, `TOM_1`...`TOM_4`, `OH`, `ROOM_CLOSE`, `ROOM_FAR`. New takes or layers are picked up automatically as long as they follow this naming.
+
+## Version history
+
+- **1.4.1**: **SEND** on each close mic (the drum's level on the OH, Room and Room Far mics). New channel strip layout: name, EDIT, FX, SEND, pan, solo / mute / polarity, fader, output.
+- **1.4.0**: the rimshot is its own drum (GM 40, 3 round robins), with a half pad under the side stick; the snare now has 5 velocity layers. Empty sample slots are skipped, so no hit goes silent. New samples zips (in the v.1.4.0 release).
+- **1.3.1**: the OH and rooms follow each drum's tune. Envelope links: Link kick mics, Link snare mics and Link OH & rooms.
+- **1.3.0**: the **EDIT** window per mic channel (samples, pitch and envelope together): replace any sample per velocity layer and round robin, empty slots, Clear all / Reset all, copy slots. Trigger **Thru** back, with gate open and close. 34 separate outputs on by default. Version shown under the plugin name.
 
 ## Samples license
 
