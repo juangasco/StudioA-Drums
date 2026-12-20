@@ -116,6 +116,22 @@ void Pad::paint (juce::Graphics& g)
     if (auto* t = proc.apvts.getRawParameterValue (GCODrumsProcessor::tuneParamId (articulations.front())))
         tv = t->load();
 
+    if (getHeight() < 45)
+    {
+        // half pad (two drums share one slot): name and note on one line
+        g.setColour (colours::text);
+        g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        const juce::String n = "  GM " + juce::String (note);
+        const float w = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), label)
+                      + juce::GlyphArrangement::getStringWidth (juce::FontOptions (11.0f), n);
+        auto line = r.withSizeKeepingCentre (juce::jmin (r.getWidth(), w + 2.0f), r.getHeight());
+        g.drawText (label, line, juce::Justification::centredLeft);
+        g.setColour (colours::dim);
+        g.setFont (juce::FontOptions (11.0f));
+        g.drawText (n, line, juce::Justification::centredRight);
+        return;
+    }
+
     g.setColour (colours::text);
     g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
     g.drawText (label, r.removeFromTop (r.getHeight() * 0.6f), juce::Justification::centredBottom);
@@ -1958,6 +1974,10 @@ GCODrumsPanel::GCODrumsPanel (GCODrumsProcessor& p)
         if (s >= 0 && a != sad::selectorOption (s, 0, row))
             continue;
 
+        // two drums in one slot (side stick / rimshot): the second one is added with the first
+        if (const int partner = sad::padPartner (a); partner >= 0 && partner < a)
+            continue;
+
         std::vector<int> arts { a };
         juce::String text = sad::articulationName (a);
         if (s >= 0)
@@ -1967,8 +1987,16 @@ GCODrumsPanel::GCODrumsPanel (GCODrumsProcessor& p)
                 arts.push_back (sad::selectorOption (s, i, row));
             text = sad::selectorRowName (s, row);
         }
-        const auto colour = a == 0 ? colours::close : colours::close.brighter (pads.size() < 3 ? 0.25f : 0.5f);
-        addAndMakeVisible (pads.add (new Pad (proc, arts, text, sad::articulationNote (a), s, colour)));
+        const auto colour = a == 0 ? colours::close : colours::close.brighter (padSlots.size() < 3 ? 0.25f : 0.5f);
+        std::vector<sadui::Pad*> slot { pads.add (new Pad (proc, arts, text, sad::articulationNote (a), s, colour)) };
+        if (const int partner = sad::padPartner (a); partner >= 0)
+        {
+            lastHits[(size_t) partner] = proc.getHitCount (partner);
+            slot.push_back (pads.add (new Pad (proc, { partner }, sad::articulationName (partner), sad::articulationNote (partner), -1, colour)));
+        }
+        for (auto* p : slot)
+            addAndMakeVisible (p);
+        padSlots.push_back (slot);
     }
 
     // Kit selectors (e.g. which snare plays)
@@ -2158,11 +2186,19 @@ void GCODrumsPanel::resized()
     padsTop = r.getY() - 6;
     auto padRow = r.removeFromTop (62);
     const int padGap = 8;
-    const int pw = (padRow.getWidth() - (pads.size() - 1) * padGap) / juce::jmax (1, pads.size());
-    for (auto* pad : pads)
+    const int numSlots = (int) padSlots.size();
+    const int pw = (padRow.getWidth() - (numSlots - 1) * padGap) / juce::jmax (1, numSlots);
+    for (const auto& slot : padSlots)
     {
-        pad->setBounds (padRow.removeFromLeft (pw));
+        auto area = padRow.removeFromLeft (pw);
         padRow.removeFromLeft (padGap);
+        const int n = (int) slot.size();
+        const int h = (area.getHeight() - (n - 1) * 2) / n;   // half pads, one over the other
+        for (auto* pad : slot)
+        {
+            pad->setBounds (area.removeFromTop (h));
+            area.removeFromTop (2);
+        }
     }
 
     // Kit selectors (e.g. which snare) sit right under their drum's pad.

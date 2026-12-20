@@ -112,6 +112,8 @@ inline bool drumUsesChannel (int a, int c)
 
 // Selectors: several recorded drums for one slot of the kit (one is played at a time).
 // A selector can have several rows (articulations of the same drum); the choice applies to all rows.
+inline int padPartner (int) { return -1; }
+
 constexpr int numSelectors = 1;
 inline const char* selectorId (int)    { return "snare_select"; }
 inline const char* selectorName (int)  { return "Snare"; }
@@ -180,35 +182,37 @@ inline bool channelFeedsSnareBus (int c) { return c >= SnareTop && c <= SnareSid
 enum Articulation
 {
     Kick, Snare, SideStick, Tom1Hit, Tom2Hit, Tom3Hit, Tom4Hit,
+    Rimshot,   // last, so the saved trigger targets of older sessions keep their drum
     NumArticulations
 };
 
 inline const char* articulationName (int a)
 {
-    static const char* names[] = { "KICK", "SNARE", "SIDE STICK", "TOM 1", "TOM 2", "TOM 3", "TOM 4" };
+    static const char* names[] = { "KICK", "SNARE", "SIDE STICK", "TOM 1", "TOM 2", "TOM 3", "TOM 4", "RIMSHOT" };
     return names[a];
 }
 
 inline const char* articulationPrefix (int a)
 {
-    static const char* prefixes[] = { "KIK", "SNR", "XSTK", "TOM1", "TOM2", "TOM3", "TOM4" };
+    static const char* prefixes[] = { "KIK", "SNR", "XSTK", "TOM1", "TOM2", "TOM3", "TOM4", "RIM" };
     return prefixes[a];
 }
 
 inline int articulationNote (int a)
 {
-    static const int notes[] = { 36, 38, 37, 48, 45, 43, 41 };
+    static const int notes[] = { 36, 38, 37, 48, 45, 43, 41, 40 };
     return notes[a];
 }
 
-/** GM: 35/36 kick, 37 side stick, 38/40 snare, 50/48 tom 1, 47/45 tom 2, 43 tom 3, 41 tom 4. */
+/** GM: 35/36 kick, 37 side stick, 38 snare, 40 rimshot, 50/48 tom 1, 47/45 tom 2, 43 tom 3, 41 tom 4. */
 inline int articulationForNote (int note)
 {
     switch (note)
     {
         case 35: case 36: return Kick;
         case 37:          return SideStick;
-        case 38: case 40: return Snare;
+        case 38:          return Snare;
+        case 40:          return Rimshot;
         case 50: case 48: return Tom1Hit;
         case 47: case 45: return Tom2Hit;
         case 43:          return Tom3Hit;
@@ -226,7 +230,15 @@ inline bool drumUsesChannel (int a, int c)
     if (a == Tom2Hit) return c == Tom2;
     if (a == Tom3Hit) return c == Tom3;
     if (a == Tom4Hit) return c == Tom4;
-    return c >= SnareTop && c <= SnareSide;   // snare and side stick
+    return c >= SnareTop && c <= SnareSide;   // snare, side stick and rimshot
+}
+
+/** Two drums that share one pad slot, as two half pads (side stick over rimshot). -1: a pad of its own. */
+inline int padPartner (int a)
+{
+    if (a == SideStick) return Rimshot;
+    if (a == Rimshot)   return SideStick;
+    return -1;
 }
 
 constexpr int numSelectors = 0;

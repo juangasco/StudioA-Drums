@@ -120,6 +120,7 @@ std::unique_ptr<Library> Library::load (const juce::File& root, const std::vecto
     }
 
     // Overrides (SAMPLES page): any file, in place of the library sample of that cell
+    std::vector<std::array<int, 3>> emptied;   // slots set to Empty: those hits are not played at all
     for (const auto& o : overrides)
     {
         if (o.articulation < 0 || o.articulation >= NumArticulations || o.channel < 0 || o.channel >= NumChannels
@@ -135,6 +136,8 @@ std::unique_ptr<Library> Library::load (const juce::File& root, const std::vecto
                        entries.end());
         if (! o.empty)
             entries.push_back ({ o.articulation, o.channel, o.layer, o.roundRobin, o.file, true });
+        else
+            emptied.push_back ({ o.articulation, o.layer, o.roundRobin });
     }
 
     // The same sample found twice usually means a folder holding both sample sets was chosen.
@@ -193,7 +196,21 @@ std::unique_ptr<Library> Library::load (const juce::File& root, const std::vecto
         lib->numBytes += (juce::int64) numCh * bufLen * (juce::int64) sizeof (float);
     }
 
-    // Drop holes (missing layers / round robins) so playback never hits an empty slot.
+    // A slot set to Empty (on any mic) takes that hit out of the round robin, so no hit plays
+    // with a missing mic and no hit goes silent.
+    for (const auto& e : emptied)
+    {
+        auto& layers = lib->articulations[(size_t) e[0]].layers;
+        if (e[1] < (int) layers.size() && e[2] < (int) layers[(size_t) e[1]].roundRobins.size())
+        {
+            auto& hit = layers[(size_t) e[1]].roundRobins[(size_t) e[2]];
+            for (auto& m : hit.mics) m.reset();
+            hit.length = 0;
+        }
+    }
+
+    // Drop holes (missing round robins) so playback never hits an empty slot. Layers stay in place
+    // (the velocity ranges don't move); a layer left with nothing plays its nearest layer instead.
     for (auto& art : lib->articulations)
     {
         for (auto& layer : art.layers)
@@ -201,9 +218,10 @@ std::unique_ptr<Library> Library::load (const juce::File& root, const std::vecto
                                                      [] (const Hit& h) { return h.length == 0; }),
                                      layer.roundRobins.end());
 
-        art.layers.erase (std::remove_if (art.layers.begin(), art.layers.end(),
-                                          [] (const Layer& l) { return l.roundRobins.empty(); }),
-                          art.layers.end());
+        bool any = false;
+        for (const auto& l : art.layers) any = any || ! l.roundRobins.empty();
+        if (! any)
+            art.layers.clear();
     }
 
     if (lib->numFiles == 0)

@@ -713,11 +713,18 @@ void GCODrumsProcessor::trigger (int art, int velocity, int note)
 
     velocity = juce::jlimit (1, 127, velocity);
     const int layer = layerForVelocity (velocity, numLayers);
-    const auto& rrs = layers[(size_t) layer].roundRobins;
+    // a layer with no hits left (every slot empty): the nearest layer that has some, softer first
+    int playLayer = layer;
+    for (int d = 1; layers[(size_t) playLayer].roundRobins.empty() && d < numLayers; ++d)
+    {
+        if (layer - d >= 0 && ! layers[(size_t) (layer - d)].roundRobins.empty())      playLayer = layer - d;
+        else if (layer + d < numLayers && ! layers[(size_t) (layer + d)].roundRobins.empty()) playLayer = layer + d;
+    }
+    const auto& rrs = layers[(size_t) playLayer].roundRobins;
     const int numRR = (int) rrs.size();
 
     // Random round robin that never repeats the previous one.
-    int& last = lastRoundRobin[(size_t) art][(size_t) juce::jmin (layer, 31)];
+    int& last = lastRoundRobin[(size_t) art][(size_t) juce::jmin (playLayer, 31)];
     int rr = 0;
     if (numRR > 1)
     {

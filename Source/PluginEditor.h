@@ -379,6 +379,7 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
 
     juce::OwnedArray<sadui::Pad> pads;
+    std::vector<std::vector<sadui::Pad*>> padSlots;   // one or two pads (half height) per slot
     juce::OwnedArray<juce::ComboBox> selectorBoxes;
     juce::OwnedArray<juce::Label> selectorLabels;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ComboBoxAttachment> selectorAtts;

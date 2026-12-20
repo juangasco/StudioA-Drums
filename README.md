@@ -13,7 +13,7 @@ Recorded at Metropolis Studios, Studio A.
 | Drum | Model | In the plugin |
 |---|---|---|
 | Kick | Sonor Delite 22" | Kick (GM 35/36) |
-| Snare | Sonor Protean 14" x 5.5" | Snare (GM 38/40), Side Stick (GM 37) |
+| Snare | Sonor Protean 14" x 5.5" | Snare (GM 38), Rimshot (GM 40), Side Stick (GM 37) |
 | Tom | Sonor Delite 10" | Tom 1 (GM 48/50) |
 | Tom | Sonor Delite 12" | Tom 2 (GM 45/47) |
 | Tom | Sonor Delite 14" | Tom 3 (GM 43) |
@@ -36,7 +36,7 @@ Recorded at Metropolis Studios, Studio A.
 
 ## What it does
 
-- **GM note map**: 35/36 kick, 37 side stick, 38/40 snare, 50/48 tom 1, 47/45 tom 2, 43 tom 3, 41 tom 4. Any MIDI channel is accepted.
+- **GM note map**: 35/36 kick, 37 side stick, 38 snare, 40 rimshot, 50/48 tom 1, 47/45 tom 2, 43 tom 3, 41 tom 4. Any MIDI channel is accepted.
 - **Velocity layers and round robins**: every hit is chosen at random from the takes of its layer, never repeating the previous one. Within a layer the level is shaded slightly so the steps between layers are smooth.
 - **Mixer**: one channel per close mic (Kick In, Kick Out, Kick Port, Snare Top, Snare Bot, Snare Side, Tom 1-4) plus three **shared** channels (OH, Room, Room Far) that every drum feeds. Each channel has volume, pan, mute, solo and polarity.
 - **EQ and compressor on every channel**: press **FX** on a channel to open its panel over the kit photo. The EQ has 4 bands, each one switchable between high pass, low shelf, bell, high shelf and low pass, with a response curve. The compressor has threshold, ratio, attack, release, makeup and a gain-reduction meter. Both are inserts before the channel fader, so they also affect the separate outputs. The master has its own EQ / COMP too.
@@ -51,7 +51,7 @@ Recorded at Metropolis Studios, Studio A.
 - **Transient designer** after the compressor: more or less attack, more or less sustain.
 - **Drive** on every channel: Tape, Tube, Transistor, Hard Clip, Fuzz and Lo-Fi, with drive, mix and output (2x oversampling).
 - **Master limiter**: input gain, ceiling and release, with 1.5 ms lookahead (the latency is reported to the host only while the limiter is on).
-- **Samples** (**EDIT** on a mic channel; the same window has the channel's pitch and envelope): replace any sample of that channel. Choose the drum, then each slot of the grid (velocity layers in rows, round robins RR1-RR3 in columns) takes any audio file: click it or drag and drop a file onto it. Press a slot's **X** or right-click it to empty it (nothing plays there on this channel). **Clear all** empties every slot of the channel and **Reset all** puts all the plugin's samples back. To copy a slot to another, Cmd-click it (Ctrl on Windows) and then Cmd-click the other one, or Cmd-drag from one to the other. Files at another sample rate are converted when they load. The slots are saved with the session and in presets.
+- **Samples** (**EDIT** on a mic channel; the same window has the channel's pitch and envelope): replace any sample of that channel. Choose the drum, then each slot of the grid (velocity layers in rows, round robins RR1-RR3 in columns) takes any audio file: click it or drag and drop a file onto it. Press a slot's **X** or right-click it to empty it: that hit (velocity layer and round robin) is then left out of the round robin on every mic, so no hit plays with a missing mic or goes silent; a layer left with no hits plays its nearest layer. **Clear all** empties every slot of the channel and **Reset all** puts all the plugin's samples back. To copy a slot to another, Cmd-click it (Ctrl on Windows) and then Cmd-click the other one, or Cmd-drag from one to the other. Files at another sample rate are converted when they load. The slots are saved with the session and in presets.
 - **Trigger** (the **TRIGGER** tab next to the plugin name): plays the kit from audio, like a drum replacer. The plugin has 6 trigger inputs (input 1 kick, 2 snare, 3-6 toms); each one has its own drum, gate open (threshold, over a level meter) and gate close levels, retrigger time, dynamics and a **Thru** level that mixes the input itself into the main output, before the master (-inf = off). Route your drum tracks to the plugin's side-chain / extra inputs and turn the input on. Triggered hits are also sent to the MIDI output. In Logic, instruments only get one side-chain input, so only input 1 is available there.
 
 All mics of a hit start on the same sample, so the phase between close mics, overheads and rooms is the same as in the recording.
@@ -76,6 +76,7 @@ The plugin scans the folder and its subfolders for files named `PREFIX_MIC_V<lay
 | `KIK` | Kick |
 | `SNR` | Snare |
 | `XSTK` | Side stick |
+| `RIM` | Rimshot |
 | `TOM1`...`TOM4` | Toms, high to low |
 
 Mic tokens: `KICK_IN`, `KICK_OUT`, `KICK_PORT`, `SN_TOP`, `SN_BOT`, `SN_SIDE`, `TOM_1`...`TOM_4`, `OH`, `ROOM_CLOSE`, `ROOM_FAR`. New takes or layers are picked up automatically as long as they follow this naming.
@@ -86,7 +87,7 @@ The samples are free to use in your music and productions, including commercial 
 
 ## Building
 
-Every push builds the plugin for macOS (VST3, AU, CLAP, Standalone; universal binary), Windows (VST3, CLAP, Standalone) and Linux (VST3, CLAP, Standalone; x86-64) with GitHub Actions, together with the installers and the zips. Download them from the run's **Artifacts**. Publishing a GitHub release builds the installers too, with the samples zips attached to that release inside them (upload both samples zips before publishing), and attaches everything to the release. The installer settings are in [`installer/config.env`](installer/config.env).
+Every push builds the plugin for macOS (VST3, AU, CLAP, Standalone; universal binary), Windows (VST3, CLAP, Standalone) and Linux (VST3, CLAP, Standalone; x86-64) with GitHub Actions, together with the installers and the zips. Download them from the run's **Artifacts**. Publishing a GitHub release builds the installers too, with the samples zips of the release named by `SAMPLES_TAG` in `installer/config.env` inside them (upload both samples zips to that release first), and attaches everything to the release. The installer settings are in [`installer/config.env`](installer/config.env).
 
 To build locally you need CMake 3.22+ and Xcode (macOS), Visual Studio 2022 (Windows) or GCC/Clang (Linux). On Linux, install the development packages first (Debian/Ubuntu):
 
