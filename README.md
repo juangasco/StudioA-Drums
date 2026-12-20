@@ -1,12 +1,11 @@
-# GCO Drums - Studio A v1.4.1
+# GCO Drums - Studio A v1.4.2
 
 A multi-mic drum sampler (VST3, AU, CLAP and Standalone) by GCO Studios, with my SONOR Delite kit recorded at Metropolis Studios, Studio A.
 
-Download it from the [Releases](../../releases) page: see [Installing](#installing).
+Download it from the [Releases](../../releases) page: see [Installing](#installing). En español: [LEEME.md](LEEME.md).
 
-## New in 1.4.1
-- **Sends**: a SEND button on each close mic sets how loud that drum plays on the OH, Room and Room Far mics (-inf to +6 dB).
-- **New channel strip layout**: name, EDIT, FX, SEND, pan, solo / mute / polarity, fader, and the output selector under the fader.
+## New in 1.4.2
+- The master strip's note ("Main out only...") now sits under the FX button instead of behind it.
 
 ## The kit and the mics
 
@@ -158,6 +157,7 @@ Mic tokens: `KICK_IN`, `KICK_OUT`, `KICK_PORT`, `SN_TOP`, `SN_BOT`, `SN_SIDE`, `
 
 ## Version history
 
+- **1.4.2**: the master strip's note now sits under the FX button.
 - **1.4.1**: **SEND** on each close mic (the drum's level on the OH, Room and Room Far mics). New channel strip layout: name, EDIT, FX, SEND, pan, solo / mute / polarity, fader, output.
 - **1.4.0**: the rimshot is its own drum (GM 40, 3 round robins), with a half pad under the side stick; the snare now has 5 velocity layers. Empty sample slots are skipped, so no hit goes silent. New samples zips (in the v.1.4.0 release).
 - **1.3.1**: the OH and rooms follow each drum's tune. Envelope links: Link kick mics, Link snare mics and Link OH & rooms.

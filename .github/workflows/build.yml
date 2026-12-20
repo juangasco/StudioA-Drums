@@ -149,3 +149,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "${{ github.event.release.tag_name || inputs.release_tag }}" out/* --clobber
+
+      - name: Attach the Spanish readme to the release
+        if: (github.event_name == 'release' || inputs.release_tag != '') && matrix.name == 'Linux'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp LEEME.md "GCO-Drums-Studio-A-LEEME.md"
+          gh release upload "${{ github.event.release.tag_name || inputs.release_tag }}" "GCO-Drums-Studio-A-LEEME.md" --clobber
