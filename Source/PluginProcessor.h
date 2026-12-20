@@ -112,6 +112,7 @@ public:
     static int ownerChannel (int articulation);       // the master close mic of a drum
     static juce::String micsLinkId (int master);      // "" when the group has a single mic
     static juce::String roomsLinkId (int master);
+    static juce::String sendId (int master, int sharedChannel);   // a drum's level on one OH / room mic
     /** The channel whose envelope parameters this channel uses now (itself, or its linked master). */
     int envSourceChannel (int channel) const;
 
@@ -249,6 +250,8 @@ private:
     std::array<sad::EnvSettings, sad::NumChannels> envCache;   // audio thread, refreshed each block (already resolved through the mic links)
     std::array<bool, sad::NumChannels> roomsLinked {};          // by master channel, refreshed each block
     std::array<std::atomic<float>*, sad::NumChannels> micsLinkParams {}, roomsLinkParams {};
+    std::array<std::array<std::atomic<float>*, sad::NumChannels>, sad::NumChannels> sendParams {};   // [master][shared]
+    std::array<std::array<float, sad::NumChannels>, sad::NumChannels> sendGains {};                  // audio thread
 
     void routeTo (juce::AudioBuffer<float>& out, int outputIndex, const juce::AudioBuffer<float>& src, int numSamples);
     void applyStripGain (juce::AudioBuffer<float>& b, int numSamples, const ChannelParams& p, bool audible, float& lastL, float& lastR);

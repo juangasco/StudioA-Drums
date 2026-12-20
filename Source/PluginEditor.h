@@ -95,11 +95,12 @@ public:
     void resized() override;
 
     /** Lights the FX button when EQ/comp is on; shows it pressed while its panel is open. */
-    void refreshFx (bool fxOpenHere, bool editOpenHere = false, bool hasOwnSamples = false);
+    void refreshFx (bool fxOpenHere, bool editOpenHere = false, bool hasOwnSamples = false, bool sendOpenHere = false);
 
     LevelMeter meter;
     std::function<void (int)> onFx;
     std::function<void (int)> onEdit;   // mic channels only: samples, tune, envelope
+    std::function<void (int)> onSend;   // close mics only: the drum's level on the OH and rooms
 
 private:
     const int channel;
@@ -108,7 +109,8 @@ private:
     juce::ComboBox output;
     juce::Slider pan, fader;
     juce::TextButton mute { "M" }, solo { "S" }, phase { juce::String::fromUTF8 ("\xc3\x98") };
-    juce::TextButton fxButton { "FX" }, editButton { "EDIT" };
+    juce::TextButton fxButton { "FX" }, editButton { "EDIT" }, sendButton { "SEND" };
+    std::vector<std::atomic<float>*> sendParams;   // this drum's sends (lights SEND when one is not 0 dB)
     std::atomic<float>* eqOnParam = nullptr;
     std::atomic<float>* compOnParam = nullptr;
     std::atomic<float>* envOnParam = nullptr;
@@ -249,8 +251,10 @@ public:
     ~FxPanel() override;
     void setChannel (int channel);   // a mixer channel or GCODrumsProcessor::masterFxIndex
     /** FX: EQ/COMP and DRIVE/TRANSIENT (any strip). Edit: SAMPLES, PITCH and ENVELOPE (mic channels). */
-    void setTarget (int channel, bool edit);
+    enum Mode { fxMode = 0, editModeId = 1, sendModeId = 2 };
+    void setTarget (int channel, int mode);
     bool isEditMode() const { return editMode; }
+    bool isSendMode() const { return sendMode; }
     void visibilityChanged() override;
     int getChannel() const { return channel; }
 
@@ -291,6 +295,9 @@ private:
     void updateTitle();
     SamplesPage samplesPage;
     juce::OwnedArray<FxKnob> pitchKnobs;   // one per drum recorded on this channel
+    juce::OwnedArray<FxKnob> sendKnobs;    // SEND: one per OH / room mic
+    juce::Label sendNote;
+    bool sendMode = false;
     juce::Rectangle<int> pitchArea;
     juce::TextButton satOn { "DRIVE" }, trOn { "TRANSIENT" }, limOn { "LIMITER" };
     std::unique_ptr<APVTS::ButtonAttachment> satOnAtt, trOnAtt, limOnAtt;
@@ -362,6 +369,7 @@ private:
     void chooseFolder();
     void toggleFx (int channel);
     void toggleEdit (int channel);
+    void toggleSend (int channel);
     std::array<bool, sad::NumChannels> ownSamples {};
     int samplesRevisionSeen = -1, ownSamplesCheck = 0;
 

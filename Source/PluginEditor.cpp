@@ -234,9 +234,21 @@ ChannelStrip::ChannelStrip (APVTS& state, const juce::String& id, const juce::St
         editButton.onClick = [this] { if (onEdit) onEdit (channel); };
         addAndMakeVisible (editButton);
     }
+
+    if (envOnParam != nullptr && channel >= 0 && channel < sad::numCloseChannels)   // close mics: sends to the OH and rooms
+    {
+        const int m = GCODrumsProcessor::linkGroupMaster (channel);
+        for (int s = sad::numCloseChannels; s < sad::NumChannels; ++s)
+            if (auto* p = state.getRawParameterValue (GCODrumsProcessor::sendId (m, s)))
+                sendParams.push_back (p);
+        sendButton.setTooltip ("How loud this drum plays on the overheads and rooms");
+        sendButton.setColour (juce::TextButton::buttonOnColourId, colour.withAlpha (0.85f));
+        sendButton.onClick = [this] { if (onSend) onSend (channel); };
+        addAndMakeVisible (sendButton);
+    }
 }
 
-void ChannelStrip::refreshFx (bool fxOpenHere, bool editOpenHere, bool hasOwnSamples)
+void ChannelStrip::refreshFx (bool fxOpenHere, bool editOpenHere, bool hasOwnSamples, bool sendOpenHere)
 {
     auto show = [this] (juce::TextButton& b, bool open, bool active)
     {
@@ -251,6 +263,13 @@ void ChannelStrip::refreshFx (bool fxOpenHere, bool editOpenHere, bool hasOwnSam
     show (fxButton, fxOpenHere, eqOnParam->load() > 0.5f || compOnParam->load() > 0.5f);
     if (envOnParam != nullptr)
         show (editButton, editOpenHere, envOnParam->load() > 0.5f || hasOwnSamples);
+    if (! sendParams.empty())
+    {
+        bool changed = false;
+        for (auto* p : sendParams)
+            changed = changed || std::abs (p->load()) > 0.05f;
+        show (sendButton, sendOpenHere, changed);
+    }
 }
 
 void ChannelStrip::paint (juce::Graphics& g)
@@ -264,24 +283,30 @@ void ChannelStrip::paint (juce::Graphics& g)
 
 void ChannelStrip::resized()
 {
+    // Name - EDIT - FX - SEND - PAN - SOLO MUTE PHASE - FADER - OUTPUT
+    // (EDIT and SEND leave an empty space where a strip has none, so the faders line up)
     auto r = getLocalBounds().reduced (6);
     r.removeFromTop (3);
     name.setBounds (r.removeFromTop (20));
-    output.setBounds (r.removeFromTop (22));
+    r.removeFromTop (4);
+    editButton.setBounds (r.removeFromTop (22).reduced (1, 0));
+    r.removeFromTop (3);
+    fxButton.setBounds (r.removeFromTop (22).reduced (1, 0));
+    r.removeFromTop (3);
+    sendButton.setBounds (r.removeFromTop (22).reduced (1, 0));
     r.removeFromTop (6);
     pan.setBounds (r.removeFromTop (66).withSizeKeepingCentre (64, 66));
     r.removeFromTop (4);
 
     auto buttons = r.removeFromTop (22);
     const int bw = buttons.getWidth() / 3;
-    mute.setBounds (buttons.removeFromLeft (bw).reduced (1, 0));
     solo.setBounds (buttons.removeFromLeft (bw).reduced (1, 0));
+    mute.setBounds (buttons.removeFromLeft (bw).reduced (1, 0));
     phase.setBounds (buttons.reduced (1, 0));
-    r.removeFromTop (4);
-    fxButton.setBounds (r.removeFromTop (22).reduced (1, 0));
-    r.removeFromTop (3);
-    editButton.setBounds (r.removeFromTop (22).reduced (1, 0));   // an empty space on buses, so the faders line up
     r.removeFromTop (6);
+
+    output.setBounds (r.removeFromBottom (22));
+    r.removeFromBottom (4);
 
     auto meterArea = r.removeFromRight (10);
     meter.setBounds (meterArea.withTrimmedBottom (24).withTrimmedTop (6));
@@ -694,6 +719,9 @@ FxPanel::FxPanel (GCODrumsProcessor& p) : proc (p), curve (p), samplesPage (p), 
     linkMics.setTooltip ("The mics of this drum share one envelope: the first mic's (Kick In / Snare Top)");
     linkRooms.setTooltip ("This drum's hits on the OH and rooms also get its envelope (to cut their tails too)");
     linkMics.onClick = [this] { attachEnvelope(); envView.repaint(); };
+    sendNote.setFont (juce::FontOptions (12.0f));
+    sendNote.setColour (juce::Label::textColourId, colours::dim);
+    addChildComponent (sendNote);
     envLinkNote.setFont (juce::FontOptions (11.0f));
     envLinkNote.setColour (juce::Label::textColourId, colours::close);
     addChildComponent (envLinkNote);
@@ -737,12 +765,14 @@ void FxPanel::attachEnvelope()
                          juce::dontSendNotification);
 }
 
-void FxPanel::setTarget (int c, bool edit)
+void FxPanel::setTarget (int c, int mode)
 {
-    if (edit != editMode || channel < 0)
+    const int current = editMode ? editModeId : sendMode ? sendModeId : fxMode;
+    if (mode != current || channel < 0)
     {
-        editMode = edit;
-        page = edit ? 3 : 0;   // Edit: one window; FX opens on EQ / COMP
+        editMode = mode == editModeId;
+        sendMode = mode == sendModeId;
+        page = editMode ? 3 : sendMode ? 5 : 0;   // Edit and Send: one window each; FX opens on EQ / COMP
     }
     setChannel (c);
     updateTitle();
@@ -753,7 +783,7 @@ void FxPanel::setTarget (int c, bool edit)
 
 void FxPanel::updateTitle()
 {
-    title.setText (title.getName() + (editMode ? "  -  Edit" : ""), juce::dontSendNotification);
+    title.setText (title.getName() + (editMode ? "  -  Edit" : sendMode ? "  -  Send" : ""), juce::dontSendNotification);
 }
 
 void FxPanel::setPage (int p)
@@ -773,8 +803,10 @@ void FxPanel::updateVisibility()
     page4.setToggleState (p4, juce::dontSendNotification);
     page5.setToggleState (page == 4, juce::dontSendNotification);
     juce::ignoreUnused (p3);
-    page1.setVisible (! editMode);
-    page2.setVisible (! editMode);
+    page1.setVisible (! editMode && ! sendMode);
+    page2.setVisible (! editMode && ! sendMode);
+    for (auto* k : sendKnobs) { k->slider.setVisible (sendMode); k->caption.setVisible (sendMode); }
+    sendNote.setVisible (sendMode);
     for (auto* b : { &page3, &page4, &page5 })
         b->setVisible (false);   // Edit is one window: samples, pitch and envelope together
     const bool edit = editMode && p4;
@@ -823,9 +855,9 @@ void FxPanel::setChannel (int c)
     title.setName (name);
     updateTitle();
     page2.setButtonText (isMaster ? "DRIVE / TRANSIENT / LIMITER" : "DRIVE / TRANSIENT");
-    if (! hasEnv && editMode)
+    if ((! hasEnv && editMode) || (sendMode && ! (c >= 0 && c < sad::numCloseChannels)))
     {
-        editMode = false;   // buses and the master have no Edit
+        editMode = sendMode = false;   // buses and the master have no Edit; only close mics have Send
         page = 0;
     }
     if (hasEnv)
@@ -919,6 +951,33 @@ void FxPanel::setChannel (int c)
         k->caption.setColour (juce::Label::textColourId, colours::dim);
         addChildComponent (k->caption);
         attachSlider (*k, GCODrumsProcessor::channelTuneId (c));
+    }
+
+    // SEND: this drum's level on each OH / room mic (kick and snare: one set for all their mics)
+    sendKnobs.clear();
+    if (c >= 0 && c < sad::numCloseChannels)
+    {
+        const int m = GCODrumsProcessor::linkGroupMaster (c);
+        for (int s = sad::numCloseChannels; s < sad::NumChannels; ++s)
+        {
+            auto* k = sendKnobs.add (new FxKnob());
+            k->slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+            k->slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 72, 16);
+            k->slider.setColour (juce::Slider::rotarySliderFillColourId, colours::close);
+            k->slider.setColour (juce::Slider::thumbColourId, colours::close);
+            k->slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+            addChildComponent (k->slider);
+            k->caption.setText (juce::String (sad::channelName (s)).toUpperCase(), juce::dontSendNotification);
+            k->caption.setJustificationType (juce::Justification::centred);
+            k->caption.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+            k->caption.setColour (juce::Label::textColourId, colours::dim);
+            addChildComponent (k->caption);
+            attachSlider (*k, GCODrumsProcessor::sendId (m, s));
+        }
+        juce::String note = "How loud this drum plays on the overheads and rooms (double-click: 0 dB).";
+        if (m == sad::KickIn)   note << " Shared by all the kick mics.";
+        if (m == sad::SnareTop) note << " Shared by all the snare mics (snare, side stick and rimshot).";
+        sendNote.setText (note, juce::dontSendNotification);
     }
 
     curve.setTarget (c, id);
@@ -1041,7 +1100,7 @@ void FxPanel::paint (juce::Graphics& g)
         g.fillRect (compArea.getX() - 14, compArea.getY(), 1, compArea.getHeight());
         drawGrMeter (g, grArea, grBar, grHold);
     }
-    else
+    else if (page != 5)
     {
         g.fillRect (trArea.getX() - 14, trArea.getY(), 1, trArea.getHeight());
         if (! limArea.isEmpty())
@@ -1075,6 +1134,17 @@ void FxPanel::resized()
     auto row = [&] (juce::Rectangle<int> col, int n) { return col.withHeight (rowH).withY (col.getY() + n * rowH).reduced (4, 2); };
 
     const int total = r.getWidth();
+    if (page == 5)
+    {
+        // Send: a row of knobs, one per OH / room mic
+        auto knobRow = r.withHeight (juce::jmin (r.getHeight(), 110));
+        for (auto* k : sendKnobs)
+        {
+            placeKnob (*k, knobRow.removeFromLeft (100).withSizeKeepingCentre (84, 100));
+            knobRow.removeFromLeft (10);
+        }
+        sendNote.setBounds (r.getX(), r.getY() + 120, r.getWidth(), 20);
+    }
     if (page == 3)
     {
         // Edit, one window: samples on the left, then pitch, then the envelope (all compact)
@@ -1898,9 +1968,10 @@ void MasterStrip::resized()
     auto r = getLocalBounds().reduced (6);
     r.removeFromTop (3);
     name.setBounds (r.removeFromTop (20));
-    r.removeFromTop (121);
+    r.removeFromTop (4 + 22 + 3);    // the channels' EDIT row
     fxButton.setBounds (r.removeFromTop (22).reduced (1, 0));
-    r.removeFromTop (3 + 22 + 6);   // the channels' EDIT row
+    r.removeFromTop (3 + 22 + 6 + 66 + 4 + 22 + 6);   // SEND, pan and the buttons rows
+    r.removeFromBottom (22 + 4);     // the channels' output selector
     auto meterArea = r.removeFromRight (12);
     meter.setBounds (meterArea.withTrimmedBottom (24).withTrimmedTop (6));
     fader.setBounds (r);
@@ -2031,6 +2102,7 @@ GCODrumsPanel::GCODrumsPanel (GCODrumsProcessor& p)
     {
         s->onFx = [this] (int c) { toggleFx (c); };
         s->onEdit = [this] (int c) { toggleEdit (c); };
+        s->onSend = [this] (int c) { toggleSend (c); };
     }
     for (auto* s : busStrips)
         s->onFx = [this] (int c) { toggleFx (c); };
@@ -2279,11 +2351,14 @@ void GCODrumsPanel::timerCallback()
         for (const auto& o : proc.getSampleOverrides())
             ownSamples[(size_t) o.channel] = true;
     }
-    const bool fxOpen = fxPanel.isVisible() && ! fxPanel.isEditMode(), editOpen = fxPanel.isVisible() && fxPanel.isEditMode();
+    const bool fxOpen = fxPanel.isVisible() && ! fxPanel.isEditMode() && ! fxPanel.isSendMode(),
+               editOpen = fxPanel.isVisible() && fxPanel.isEditMode(),
+               sendOpen = fxPanel.isVisible() && fxPanel.isSendMode();
     for (int c = 0; c < sad::NumChannels; ++c)
     {
         strips[c]->meter.push (proc.takeChannelMeter (c));
-        strips[c]->refreshFx (fxOpen && fxPanel.getChannel() == c, editOpen && fxPanel.getChannel() == c, ownSamples[(size_t) c]);
+        strips[c]->refreshFx (fxOpen && fxPanel.getChannel() == c, editOpen && fxPanel.getChannel() == c, ownSamples[(size_t) c],
+                              sendOpen && fxPanel.getChannel() == c);
     }
     for (int b = 0; b < sad::NumGroupBuses; ++b)
     {
@@ -2331,12 +2406,12 @@ void GCODrumsPanel::showPage (bool trigger)
 
 void GCODrumsPanel::toggleFx (int c)
 {
-    if (fxPanel.isVisible() && fxPanel.getChannel() == c && ! fxPanel.isEditMode())
+    if (fxPanel.isVisible() && fxPanel.getChannel() == c && ! fxPanel.isEditMode() && ! fxPanel.isSendMode())
     {
         fxPanel.setVisible (false);
         return;
     }
-    fxPanel.setTarget (c, false);
+    fxPanel.setTarget (c, FxPanel::fxMode);
     fxPanel.setVisible (true);
     fxPanel.toFront (false);
 }
@@ -2348,7 +2423,19 @@ void GCODrumsPanel::toggleEdit (int c)
         fxPanel.setVisible (false);
         return;
     }
-    fxPanel.setTarget (c, true);
+    fxPanel.setTarget (c, FxPanel::editModeId);
+    fxPanel.setVisible (true);
+    fxPanel.toFront (false);
+}
+
+void GCODrumsPanel::toggleSend (int c)
+{
+    if (fxPanel.isVisible() && fxPanel.getChannel() == c && fxPanel.isSendMode())
+    {
+        fxPanel.setVisible (false);
+        return;
+    }
+    fxPanel.setTarget (c, FxPanel::sendModeId);
     fxPanel.setVisible (true);
     fxPanel.toFront (false);
 }
