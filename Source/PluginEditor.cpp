@@ -1959,8 +1959,7 @@ void MasterStrip::paint (juce::Graphics& g)
 
     g.setColour (colours::dim);
     g.setFont (juce::FontOptions (11.0f));
-    g.drawFittedText ("Main out only.\nDirect outs are\npost channel fader.",
-                      getLocalBounds().reduced (8).withTrimmedTop (30).removeFromTop (60), juce::Justification::centredTop, 3);
+    g.drawFittedText ("Main out only.\nDirect outs are\npost channel fader.", noteArea, juce::Justification::centredTop, 3);
 }
 
 void MasterStrip::resized()
@@ -1970,6 +1969,7 @@ void MasterStrip::resized()
     name.setBounds (r.removeFromTop (20));
     r.removeFromTop (4 + 22 + 3);    // the channels' EDIT row
     fxButton.setBounds (r.removeFromTop (22).reduced (1, 0));
+    noteArea = r.withHeight (3 + 22 + 6 + 66 + 4 + 22 + 6).withTrimmedTop (10).withTrimmedBottom (40);   // under FX
     r.removeFromTop (3 + 22 + 6 + 66 + 4 + 22 + 6);   // SEND, pan and the buttons rows
     r.removeFromBottom (22 + 4);     // the channels' output selector
     auto meterArea = r.removeFromRight (12);

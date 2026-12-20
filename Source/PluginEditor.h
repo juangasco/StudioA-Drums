@@ -344,6 +344,7 @@ private:
     juce::Label name;
     juce::Slider fader;
     juce::TextButton fxButton { "FX" };
+    juce::Rectangle<int> noteArea;   // the "Main out only" note, under FX
     std::atomic<float>* eqOnParam = nullptr;
     std::atomic<float>* compOnParam = nullptr;
     std::unique_ptr<APVTS::SliderAttachment> faderAtt;
